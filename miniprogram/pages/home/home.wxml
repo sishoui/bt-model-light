@@ -38,22 +38,25 @@
     <!-- 底部控制层：无卡片容器，控件直接压在图的下缘（靠自身投影保证可读）。
          左：亮度竖条（点方块展开 → 上下滑动 → 点别处收回）；右：整机开关。
          catchlongpress="noop"：拦住原生长按冒泡到舞台（否则长按控件会弹「编辑设备」）。
-         展开时加 --lifted：把整层抬到遮罩之上，否则竖条被遮罩盖住收不到滑动
-         （见 home.wxss 里关于层叠上下文的注释）。 -->
+         展开时（含收起动画期间）加 --lifted：把整层抬到遮罩之上，否则竖条被遮罩盖住
+         收不到滑动（见 home.wxss 里关于层叠上下文的注释）。 -->
     <view
-      class="hero__controls {{brightnessExpanded ? 'hero__controls--lifted' : ''}}"
+      class="hero__controls {{brightnessExpanded || barAnim ? 'hero__controls--lifted' : ''}}"
       catchlongpress="noop"
     >
       <!-- 亮度竖条：收起=方块，展开=竖长条。两个状态共用同一节点，
            宽高都是 rpx 明确长度（百分比高度没法插值），才能过渡。
            填充从底部往上长，收起时也按比例显示，缩着也能看出亮度。
            外面套一个固定尺寸的槽：展开时竖条改 fixed 脱离布局，
-           槽继续占位，右侧开关才不会塌到左边。 -->
+           槽继续占位，右侧开关才不会塌到左边。
+           形态切换走 FLIP（home.js 量方块位置后反向 transform 补首帧），
+           --flip 期间只过渡 transform，尺寸直接到位，避免"先跳过去再变大"。 -->
       <view class="hero__bar-slot">
         <!-- 没有 catchtap：节点同时绑了 touchstart/move/end，catch 会打断事件链，
              框架不保证再合成 tap（点方块会没反应）。点击改由 touchend 按位移判定。 -->
         <view
-          class="hero__bar {{brightnessExpanded ? 'hero__bar--open' : ''}}"
+          class="hero__bar {{barAnim ? 'hero__bar--anim' : ''}} {{brightnessExpanded ? 'hero__bar--open' : ''}}"
+          style="{{barGeom}}"
           catchtouchstart="onBrightnessTouchStart"
           catchtouchmove="onBrightnessDrag"
           catchtouchend="onBrightnessTouchEnd"
@@ -80,8 +83,10 @@
     </view>
 
     <!-- 展开态的遮罩：接管「点其他任意位置收回」。
-         z-index 低于 .hero__bar--open，所以点竖条本身仍是拖动、不会误收起。 -->
-    <view wx:if="{{brightnessExpanded}}" class="brightness-mask" catchtap="onBrightnessCollapse"></view>
+         z-index 低于 .hero__bar--open，所以点竖条本身仍是拖动、不会误收起。
+         常驻节点（用 --on 切可见性）而不是 wx:if：淡出要在节点还在时播完，
+         display/节点销毁都不可插值，收起时会硬闪一下。 -->
+    <view class="brightness-mask {{brightnessExpanded ? 'brightness-mask--on' : ''}}" catchtap="onBrightnessCollapse"></view>
   </view>
 
   <!-- ===== 引脚卡片：2 列网格（固定 8 个硬件引脚，未配置为虚线占位卡） =====

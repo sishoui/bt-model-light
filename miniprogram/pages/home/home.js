@@ -39,6 +39,15 @@ const GEN = require('../../utils/protocol_gen')
 // 视觉尺寸本身在 home.wxss 里（.hero__bar / .hero__bar--open），改样式不用动 JS。
 const BAR_EXPANDED_HEIGHT = 420
 
+// 展开态几何（rpx）：与 home.wxss 的 .hero__bar--open 一致，FLIP 首帧要用它算缩放比。
+// 只在这里写一处，样式改动时记得同步（尺寸本身就是设计值，不是可推导量）。
+const BAR_OPEN_W = 76
+const BAR_OPEN_H = 420
+const BAR_CLOSED_SIZE = 96
+// 形态切换动画时长（ms）：与 home.wxss 里 .hero__bar--anim 的 transition 对齐。
+// 比普通过渡长一点：这是"整条长出来/缩回去"的主视觉动作。
+const BAR_ANIM_MS = 340
+
 // 「点击」的位移容差：按下到抬起的总位移在这个范围内才算点击。
 // 不用 bindtap——节点同时绑了 catchtouchstart/move/end，catch 会打断事件链，
 // 框架不保证再合成 tap（这正是"点方块没反应"的原因），所以自己按位移判定。
@@ -98,6 +107,10 @@ Page({
     brightnessPercent: 100,
     // 竖条展开态：点方块展开，点其他位置收回（展开时才能滑动调节）。
     brightnessExpanded: false,
+    // 竖条形态切换动画：barAnim 期间元素脱离文档流（fixed），几何由 barGeom 内联驱动，
+    // 四个属性真实插值（不用 scale，避免圆角/刻度被拉变形）。
+    barAnim: false,
+    barGeom: '',
     img: '', // 设备图片（空串显示"暂无图片"占位）
     // 引脚卡片列表（固定 8 个硬件引脚，不可增删；未配置引脚为占位卡）。
     pins: [],
@@ -128,11 +141,14 @@ Page({
 
   onHide() {
     this._unsubscribeBle()
-    this.setData({ brightnessExpanded: false })
+    // 离开页面时立刻收尾（不播形态动画：页面已不可见，动画只会拖住切页）。
+    this._clearBarTimers()
+    this.setData({ brightnessExpanded: false, barAnim: false, barGeom: '' })
   },
 
   onUnload() {
     this._unsubscribeBle()
+    this._clearBarTimers()
   },
 
   _subscribeBle() {
@@ -370,8 +386,84 @@ Page({
   // 展开成竖条（点击方块时调用；幂等）。
   _expandBrightnessBar() {
     if (this.data.brightnessExpanded) return
-    this.setData({ brightnessExpanded: true })
+    this._animateBar(true)
     _vibrate(wx)
+  },
+
+  // 收起成方块（点遮罩时调用）。
+  _collapseBrightnessBar() {
+    if (!this.data.brightnessExpanded) return
+    this._animateBar(false)
+  },
+
+  // 形态切换动画：方块（槽位）↔ 屏幕中央竖长条。
+  //
+  // 为什么不用 width/height 过渡 + position 切换：position 从 relative 变 fixed
+  // 不可插值，会先"瞬移"到屏幕中间再变大。也不走 transform scale：
+  // 非等比缩放会把圆角和内部刻度拉变形。
+  //
+  // 做法是把两端的几何都换算成 px，在 **fixed 状态下**让 left/top/width/height
+  // 真实插值：
+  //   展开：先以 fixed 落在槽位（与当前渲染位置重合，看不出跳）→ 下一帧换成屏幕中央
+  //         的目标几何，四个属性一起动。
+  //   收起：先以 fixed 钉在屏幕中央的当前几何 → 下一帧换成槽位几何。
+  // 动画结束后撤掉内联几何、章节回文档流——终点与流式布局的渲染位置一致，不跳。
+  _animateBar(toOpen) {
+    this._clearBarTimers()
+    const canQuery = typeof wx !== 'undefined' && typeof wx.createSelectorQuery === 'function'
+    const win = (typeof wx !== 'undefined' && wx.getSystemInfoSync && wx.getSystemInfoSync()) || {}
+    if (!canQuery || !win.windowWidth || !win.windowHeight) {
+      // 量不到（测试环境 / 无 layout）：直接切状态，不阻塞交互。
+      this.setData({ brightnessExpanded: toOpen, barAnim: false, barGeom: '' })
+      return
+    }
+    wx.createSelectorQuery()
+      .select('.hero__bar-slot')
+      .boundingClientRect()
+      .exec((res) => {
+        const rect = res && res[0]
+        if (!rect || !rect.width || !rect.height) {
+          this.setData({ brightnessExpanded: toOpen, barAnim: false, barGeom: '' })
+          return
+        }
+        // 槽位边长就是收起态的 96rpx，用它反推 rpx→px 的比例。
+        const rpxToPx = BAR_CLOSED_SIZE / rect.width
+        const openW = BAR_OPEN_W / rpxToPx
+        const openH = BAR_OPEN_H / rpxToPx
+        // 两端的 fixed 几何（left/top 是元素左上角的视口坐标）。
+        const closedGeom =
+          `left: ${rect.left}px; top: ${rect.top}px; width: ${rect.width}px; height: ${rect.height}px;`
+        const openGeom =
+          `left: ${(win.windowWidth - openW) / 2}px; top: ${(win.windowHeight - openH) / 2}px;` +
+          ` width: ${openW}px; height: ${openH}px;`
+        // 起点几何：展开从槽位起，收起从屏幕中央起（都等于当前渲染位置）。
+        const fromGeom = toOpen ? closedGeom : openGeom
+        const toGeom = toOpen ? openGeom : closedGeom
+
+        // 第一帧：切到 fixed 并钉在当前几何，状态标志同步翻转（遮罩/抬层立刻响应）。
+        this.setData({ brightnessExpanded: toOpen, barAnim: true, barGeom: fromGeom })
+        // 下一帧换成目标几何：四个属性 + 圆角/底色一起插值。
+        this._barSettleTimer = setTimeout(() => {
+          this._barSettleTimer = null
+          this.setData({ barGeom: toGeom })
+        }, 16)
+        // 播完撤掉内联几何，章节回文档流（终点一致，不跳）。
+        this._barReleaseTimer = setTimeout(() => {
+          this._barReleaseTimer = null
+          this.setData({ barAnim: false, barGeom: '' })
+        }, 16 + BAR_ANIM_MS)
+      })
+  },
+
+  _clearBarTimers() {
+    if (this._barSettleTimer) {
+      clearTimeout(this._barSettleTimer)
+      this._barSettleTimer = null
+    }
+    if (this._barReleaseTimer) {
+      clearTimeout(this._barReleaseTimer)
+      this._barReleaseTimer = null
+    }
   },
 
   // 触摸被系统取消（来电、手势冲突等）：只收尾落盘，**不**当作点击去展开。
@@ -388,7 +480,7 @@ Page({
   onBrightnessCollapse() {
     if (!this.data.brightnessExpanded) return
     this._dragOrigin = null
-    this.setData({ brightnessExpanded: false })
+    this._collapseBrightnessBar()
     if (this._brightnessDirty) {
       this._brightnessDirty = false
       this._sendBrightness(this.data.brightness, { persist: true })

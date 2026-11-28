@@ -11,12 +11,14 @@
   padding: 0 0 220rpx;
 }
 
-/* 同步状态条：syncing/synced/failed/local 四态，idle 不显示 */
+/* 同步状态条：syncing/synced/failed/local 四态，idle 不显示。
+   四态共用同一节点、只换文案与颜色——颜色走过渡，文案变化不至于"闪"。 */
 .sync-bar {
   padding: 10rpx 40rpx;
   color: var(--bt-color-label-tertiary);
   font-size: 24rpx;
   line-height: 1.4;
+  transition: color var(--bt-dur) var(--bt-ease-out), opacity var(--bt-dur) var(--bt-ease-out);
 }
 
 .sync-bar__text {
@@ -107,7 +109,7 @@
   border-radius: var(--bt-radius-pill);
   background: var(--bt-color-bg-input);
   box-sizing: border-box;
-  transition: background-color 0.2s ease-out;
+  transition: background-color var(--bt-dur) var(--bt-ease-out);
 }
 
 .group-select__value:active {
@@ -222,7 +224,11 @@
   font-size: 20rpx;
   line-height: 1;
   box-sizing: border-box;
-  transition: background-color 0.15s ease-out, color 0.15s ease-out, box-shadow 0.15s ease-out;
+  /* 刷选时每格都在换底色/描边：过渡短一点，跟手但不闪 */
+  transition: background-color var(--bt-dur-fast) var(--bt-ease-out),
+    color var(--bt-dur-fast) var(--bt-ease-out),
+    box-shadow var(--bt-dur-fast) var(--bt-ease-out),
+    opacity var(--bt-dur-fast) var(--bt-ease-out);
 }
 
 /* 已选中（松手后生效）：实心品牌色 */
@@ -232,7 +238,7 @@
   font-weight: 600;
 }
 
-/* 被其他灯组占用：灰底不可选 */
+/* 被其他灯组占用：灰底不可选（透明度一起过，勾选换组时不会一格硬变） */
 .led-cell--occupied {
   background: var(--bt-color-gray-4);
   color: var(--bt-color-label-quaternary);
@@ -359,7 +365,7 @@
   border: 2rpx solid var(--bt-color-gray-3);
   background: var(--bt-color-bg-elevated);
   box-sizing: border-box;
-  transition: border-color 0.25s ease-out, background-color 0.25s ease-out;
+  transition: border-color var(--bt-dur) var(--bt-ease-out), background-color var(--bt-dur) var(--bt-ease-out);
 }
 
 .tl-axis__dot--on {
@@ -387,6 +393,8 @@
   background: var(--bt-color-separator);
 }
 
+/* 阶段卡片本身：切换灯组时会整列重建，淡入一次避免"闪一下"；
+   内容变化（加/删图层）靠内部 .layer-row 的高度过渡，不重播整卡动画。 */
 .tl-card {
   flex: 1;
   min-width: 0;
@@ -395,10 +403,14 @@
   border-radius: var(--bt-radius-card);
   background: var(--bt-color-bg-elevated);
   box-shadow: var(--bt-shadow-card);
+  animation: bt-rise-in var(--bt-dur-slow) var(--bt-ease-out) both;
+  /* 按时间轴顺序错峰出现（行号 → --row-delay），像逐段推进 */
+  animation-delay: var(--row-delay, 0s);
 }
 
+/* 新增阶段的强调动画保持原有语义（enterIndex 驱动），但不叠加位移以外的属性。 */
 .tl-card--enter {
-  animation: tl-card-in 0.22s ease;
+  animation: tl-card-in var(--bt-dur) var(--bt-ease-out) both;
 }
 
 @keyframes tl-card-in {
@@ -455,6 +467,8 @@
   color: var(--bt-color-label-secondary);
   font-size: 26rpx;
   line-height: 1;
+  /* 换阶段顺序后首/末项会进出禁用态：描边淡出比直接变灰自然 */
+  transition: color var(--bt-dur) var(--bt-ease-out), opacity var(--bt-dur) var(--bt-ease-out);
 }
 
 .tl-card__move--off {
@@ -482,16 +496,60 @@
 }
 
 .layer-row {
+  position: relative;
   margin-top: 12rpx;
   padding: 18rpx 20rpx 20rpx;
   border-radius: var(--bt-radius-inner);
   background: var(--bt-color-bg-sunken);
+  /* 空槽 ↔ 已配置：底色淡出，虚线描边由 ::after 淡入。
+     描边不用 border 的原因：加 2rpx border 会让已配置行的内容宽度少 4rpx，
+     换态那一帧整行重排；描边叠在盒子上则零布局影响。 */
+  transition: background-color var(--bt-dur) var(--bt-ease-out);
 }
 
-/* 空槽：虚线描边 + 无底色，视觉上比占用槽轻一档 */
+/* 空槽的虚线框：绝对定位描边，不参与布局 */
+.layer-row::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  border: 2rpx dashed var(--bt-color-accent-soft-2);
+  border-radius: var(--bt-radius-inner);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--bt-dur) var(--bt-ease-out);
+}
+
+/* 空槽：透明底 + 虚线描边，视觉上比占用槽轻一档 */
 .layer-row--empty {
   background: transparent;
-  border: 2rpx dashed var(--bt-color-accent-soft-2);
+}
+
+.layer-row--empty::after {
+  opacity: 1;
+}
+
+/* 图层内容的两套形态：各自常驻、用高度互斥展开。
+   grid-template-rows 0fr ↔ 1fr 的写法与数字轴同源（见 .gauge-slot），
+   内层 overflow:hidden 保证收起时不"露头"。 */
+.layer-row__content {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  transition: grid-template-rows var(--bt-dur-slow) var(--bt-ease-in-out),
+    opacity var(--bt-dur) var(--bt-ease-out);
+}
+
+.layer-row__content--open {
+  grid-template-rows: 1fr;
+  opacity: 1;
+}
+
+.layer-row__inner {
+  min-height: 0;
+  overflow: hidden;
 }
 
 .layer-row__head {
@@ -515,13 +573,32 @@
   gap: 10rpx;
   flex: 1;
   min-width: 0;
+  max-width: 100%;
   height: 72rpx;
   padding: 0 18rpx;
   border-radius: var(--bt-radius-inner);
   background: var(--bt-color-bg-elevated);
   box-shadow: var(--bt-shadow-card);
   box-sizing: border-box;
-  transition: box-shadow 0.2s ease-out, background-color 0.2s ease-out;
+  overflow: hidden;
+  /* 空槽时磁贴要"缩进去"而不是消失：max-width / padding 一起收。
+     用 wx:if 的话节点被销毁，缩回的过程根本不存在。 */
+  transition: box-shadow var(--bt-dur) var(--bt-ease-out),
+    background-color var(--bt-dur) var(--bt-ease-out),
+    max-width var(--bt-dur-slow) var(--bt-ease-in-out),
+    padding var(--bt-dur-slow) var(--bt-ease-in-out),
+    opacity var(--bt-dur) var(--bt-ease-out);
+}
+
+/* 空槽：磁贴收纳（宽度归零 + 淡出），点击也自然失效。
+   gap 也要收，否则图标与文字之间会留一条缝。 */
+.effect-tile--gone {
+  gap: 0;
+  max-width: 0;
+  padding-left: 0;
+  padding-right: 0;
+  opacity: 0;
+  pointer-events: none;
 }
 
 /* 触点反馈：按下时内描边（不位移，避免卡内元素抖动） */
@@ -568,7 +645,8 @@
   line-height: 1;
 }
 
-/* 图层删除：44rpx 热区 + 负边距抵掉多余高度 */
+/* 图层删除：44rpx 热区 + 负边距抵掉多余高度。
+   空槽时用宽度收缩 + 淡出收起（负边距一起收，否则卡头右侧会留个真空）。 */
 .layer-row__del {
   display: flex;
   align-items: center;
@@ -581,6 +659,17 @@
   color: var(--bt-color-danger);
   font-size: 22rpx;
   line-height: 1;
+  transition: width var(--bt-dur-slow) var(--bt-ease-in-out),
+    margin var(--bt-dur-slow) var(--bt-ease-in-out),
+    opacity var(--bt-dur) var(--bt-ease-out);
+}
+
+/* 空槽：删除按钮塌成零宽（负边距一并归零，否则卡头右侧留白） */
+.layer-row__del--gone {
+  width: 0;
+  margin: 0;
+  opacity: 0;
+  pointer-events: none;
 }
 
 /* 空槽添加：整行虚线区内居中 */
@@ -631,7 +720,9 @@
 }
 
 /* 细边进度环：conic-gradient 底层画进度，内层挖空成环（2rpx 细边）。
-   环的百分比由内联 background 注入（fld.ring）。 */
+   环的百分比由内联 background 注入（fld.ring）。
+   注意：conic-gradient 不能插值，环长本身是阶跃的——所以"跟手"靠刻度轴，
+   环只做按压/高亮的过渡。 */
 .ring-item__ring {
   position: relative;
   width: 64rpx;
@@ -639,7 +730,8 @@
   border-radius: 50%;
   /* conic 渐变由 WXML 内联覆盖；这里给个兜底灰环 */
   background: var(--bt-color-gray-5);
-  transition: transform 0.25s ease-out;
+  transition: transform var(--bt-dur) var(--bt-ease-out),
+    box-shadow var(--bt-dur) var(--bt-ease-out);
 }
 
 /* 挖空：中心留白，形成 2rpx 细边环；洞里居中放该参数的图标 */
@@ -655,7 +747,7 @@
   border-radius: 50%;
   background: var(--bt-color-bg-sunken);
   color: var(--bt-color-label-secondary);
-  transition: color 0.25s ease-out;
+  transition: color var(--bt-dur) var(--bt-ease-out);
 }
 
 /* 展开数字轴的圆环：只描边高亮 + 图标转品牌色。
@@ -719,7 +811,7 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  transition: background-color 0.2s ease-out, color 0.2s ease-out, box-shadow 0.2s ease-out;
+  transition: background-color var(--bt-dur) var(--bt-ease-out), color var(--bt-dur) var(--bt-ease-out), box-shadow var(--bt-dur) var(--bt-ease-out);
 }
 
 .option-tabs__item--on {
@@ -1062,24 +1154,32 @@
   background: currentColor;
 }
 
-/* rgb 参数：实心色盘圆点（无进度语义），点开颜色弹层 */
+/* rgb 参数：实心色盘圆点（无进度语义），点开颜色弹层。
+   颜色跟着色轮变 → 底色过渡，拖色轮时预览是"渐变"不是逐帧硬切。 */
 .ring-item__dot {
   width: 64rpx;
   height: 64rpx;
   border-radius: 50%;
   box-shadow: inset 0 0 0 2rpx rgba(17, 24, 39, 0.08);
-  transition: transform 0.25s ease-out;
+  transition: transform var(--bt-dur) var(--bt-ease-out),
+    background-color var(--bt-dur-fast) var(--bt-ease-out);
 }
 
-/* ===== 数字轴（点数值圆环展开，横向拖动） =====
+/* 数字轴（点数值圆环展开，横向拖动） =====
    极简一行：一条细线（手柄在上面滑）+ 当前值。
    名称与百分比在圆环下面那行，这里不重复；不铺刻度数字、不画进度填充——
-   它只是"改这个数"的入口，不是第二块图表。 */
+   它只是"改这个数"的入口，不是第二块图表。
+
+   展开/收起用 grid-template-rows 0fr ↔ 1fr：容器高度跟着内容自然长出来，
+   0fr 时内容被 .gauge-slot__inner 的 overflow:hidden 收干净。
+   （已校验：该写法在 iOS/Android 微信内核均支持插值；不支持时会退化成直接显示，
+   即"少了动效但功能正常"——比用 max-height 猜高度可靠。） */
 .gauge-slot {
   display: grid;
   grid-template-rows: 0fr;
   margin-top: 0;
-  transition: grid-template-rows 0.2s ease-out, margin-top 0.2s ease-out;
+  transition: grid-template-rows var(--bt-dur) var(--bt-ease-in-out),
+    margin-top var(--bt-dur) var(--bt-ease-in-out);
 }
 
 /* 展开态：0fr → 1fr，容器高度跟着内容自然长出来 */
@@ -1105,11 +1205,11 @@
 
 /* 展开：淡入 + 轻微下推；收起：反向淡出（时长与 GAUGE_ANIM_MS 对齐） */
 .gauge--in {
-  animation: gauge-in 0.2s ease-out both;
+  animation: gauge-in var(--bt-dur) var(--bt-ease-out) both;
 }
 
 .gauge--out {
-  animation: gauge-out 0.2s ease-in both;
+  animation: gauge-out var(--bt-dur) var(--bt-ease-in-out) both;
 }
 
 @keyframes gauge-in {
@@ -1164,7 +1264,9 @@
   background: var(--bt-color-gray-4);
 }
 
-/* 手柄：一枚落在轴上的小圆头（拖它改值） */
+/* 手柄：一枚落在轴上的小圆头（拖它改值）。
+   left 由内联 ratio 驱动 → 过渡让"点圆环后手柄先滑到值"成为一个小动画，
+   而不是瞬移；拖动中 ratio 连续变化，过渡几乎不可见（0.02s 级）。 */
 .gauge__handle {
   position: absolute;
   top: 16rpx;
@@ -1176,6 +1278,8 @@
   background: var(--bt-color-bg-elevated);
   box-sizing: border-box;
   box-shadow: var(--bt-shadow-card);
+  transition: left var(--bt-dur-fast) var(--bt-ease-out),
+    transform var(--bt-dur-fast) var(--bt-ease-out);
 }
 
 /* 两格都空时的提示 */
@@ -1198,6 +1302,7 @@
   padding: 40rpx;
   box-sizing: border-box;
   z-index: 90;
+  animation: bt-fade-in var(--bt-dur) var(--bt-ease-out) both;
 }
 
 .group-config-backdrop {
@@ -1216,6 +1321,7 @@
   background: var(--bt-color-bg-elevated);
   box-shadow: var(--bt-shadow-raised);
   box-sizing: border-box;
+  animation: bt-pop-in var(--bt-dur-slow) var(--bt-ease-pop) both;
 }
 
 .group-config-head {
@@ -1252,6 +1358,7 @@
   z-index: 100;
   display: flex;
   align-items: flex-end;
+  animation: bt-fade-in var(--bt-dur) var(--bt-ease-out) both;
 }
 
 .color-picker-backdrop {
@@ -1268,6 +1375,7 @@
   background: var(--bt-color-bg-elevated);
   box-shadow: var(--bt-shadow-raised);
   box-sizing: border-box;
+  animation: bt-sheet-up var(--bt-dur-slow) var(--bt-ease-out) both;
 }
 
 .color-picker-head {
@@ -1386,7 +1494,7 @@
 }
 
 .color-cell--recent {
-  transition: transform 0.25s ease-out;
+  transition: transform var(--bt-dur) var(--bt-ease-out);
 }
 
 .color-cell--recent:active {
@@ -1394,13 +1502,15 @@
 }
 
 /* ===== 底部磁贴面板（灯组 / 灯效共用一套外壳） =====
-   遮罩 + 从底部升起的弹板 + 标题 + 磁贴网格；两种选择只是在网格里放不同的卡。 */
+   遮罩 + 从底部升起的弹板 + 标题 + 磁贴网格；两种选择只是在网格里放不同的卡。
+   入场统一走 app.wxss 的 bt-fade-in / bt-sheet-up，语义与其它弹层一致。 */
 .pick-mask {
   position: fixed;
   inset: 0;
   z-index: 95;
   display: flex;
   align-items: flex-end;
+  animation: bt-fade-in var(--bt-dur) var(--bt-ease-out) both;
 }
 
 .pick-backdrop {
@@ -1417,10 +1527,10 @@
   background: var(--bt-color-bg-elevated);
   box-shadow: var(--bt-shadow-raised);
   box-sizing: border-box;
-  animation: pick-panel-in 0.24s ease-out both;
+  animation: bt-sheet-up var(--bt-dur-slow) var(--bt-ease-out) both;
 }
 
-@keyframes pick-panel-in {
+@keyframes bt-sheet-up {
   from {
     transform: translateY(100%);
   }
@@ -1468,6 +1578,7 @@
   grid-template-columns: repeat(5, 1fr);
 }
 
+/* 磁贴被选中时：底色 + 描边过渡，别一帧变框 */
 .pick-card {
   display: flex;
   flex-direction: column;
@@ -1479,7 +1590,9 @@
   border-radius: var(--bt-radius-inner);
   background: var(--bt-color-bg-sunken);
   box-sizing: border-box;
-  transition: background-color 0.2s ease-out, box-shadow 0.2s ease-out;
+  transition: background-color var(--bt-dur) var(--bt-ease-out),
+    box-shadow var(--bt-dur) var(--bt-ease-out),
+    color var(--bt-dur) var(--bt-ease-out);
 }
 
 /* 当前选中（当前灯组 / 当前灯效）：品牌色描边 + tint 底 */
@@ -1718,7 +1831,7 @@
     calc(var(--ico-size, 56rpx) * 0.43) calc(var(--ico-size, 56rpx) * 0.07) 0 currentColor;
 }
 
-/* ===== 灯珠拖选取消区 ===== */
+/* 灯珠拖选取消区：出现/消失是"浮上来"，且在拖入时变红——两件事都走过渡 */
 .led-cancel-zone {
   position: fixed;
   left: 0;
@@ -1730,6 +1843,8 @@
   justify-content: center;
   height: 160rpx;
   background: rgba(17, 24, 39, 0.32);
+  animation: bt-sheet-up var(--bt-dur) var(--bt-ease-out) both;
+  transition: background-color var(--bt-dur) var(--bt-ease-out);
 }
 
 .led-cancel-zone--active {

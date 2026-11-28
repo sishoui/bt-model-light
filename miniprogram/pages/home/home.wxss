@@ -24,7 +24,8 @@
   pointer-events: none;
 }
 
-/* 图片直接撑满舞台（aspectFill 居中裁切，上下不留白） */
+/* 图片直接撑满舞台（aspectFill 居中裁切，上下不留白）。
+   换图（选图/切设备）时淡入 + 极轻推近，避免硬切。 */
 .hero__img {
   position: absolute;
   top: 0;
@@ -33,6 +34,18 @@
   display: block;
   width: 100%;
   height: 100%;
+  animation: hero-img-in var(--bt-dur-slow) var(--bt-ease-out) both;
+}
+
+@keyframes hero-img-in {
+  from {
+    opacity: 0;
+    transform: scale(1.04);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
 }
 
 /* 渐变压暗：顶部托住设备名，底部托住控制浮层；中段透明露出图片主体 */
@@ -114,7 +127,7 @@
 }
 
 /* 连接状态胶囊：无图空态跟随即有 token；有图时改纯白玻璃压在图上，
-   两种背景（浅图/深图）都读得清。 */
+   两种背景（浅图/深图）都读得清。颜色/底色都走过渡：连上/断开是有过程的。 */
 .hero__chip {
   display: inline-flex;
   align-items: center;
@@ -125,6 +138,8 @@
   font-size: 22rpx;
   line-height: 30rpx;
   font-weight: 500;
+  transition: background-color var(--bt-dur) var(--bt-ease-out),
+    color var(--bt-dur) var(--bt-ease-out);
 }
 
 .hero--filled .hero__chip {
@@ -140,6 +155,8 @@
   margin-right: 8rpx;
   border-radius: 50%;
   background-color: var(--bt-color-label-quaternary);
+  transition: background-color var(--bt-dur) var(--bt-ease-out),
+    box-shadow var(--bt-dur-slow) var(--bt-ease-out);
 }
 
 .hero__chip--on {
@@ -150,8 +167,10 @@
   color: #1f9254;
 }
 
+/* 连上时点亮：圆点染绿并带一圈柔光，状态变化不是"瞬间换色" */
 .hero__chip--on .hero__chip-dot {
   background-color: var(--bt-color-success);
+  box-shadow: 0 0 0 6rpx rgba(52, 199, 89, 0.18);
 }
 
 .hero__fw {
@@ -239,7 +258,11 @@
 
 /* ===== 亮度竖条（Apple 音量条形态）：收起=方块，展开=竖长条 =====
    两个状态的宽/高都是明确 rpx（见 home.js 的 BAR_* 常量），百分比高度无法插值，
-   所以过渡动画必须是长度到长度。收起态填充比例照样显示，缩着也看得出亮度。 */
+   所以过渡动画必须是长度到长度。收起态填充比例照样显示，缩着也看得出亮度。
+
+   "方块长成竖条并挪到屏幕中央"不能只靠这里的两条规则：position 从 relative 变
+   fixed 不可插值，会先瞬移再变大。所以形态切换期间由 JS 把两端的几何换算成 px、
+   走 .hero__bar--anim（见下方），插值完成后再落在这两条规则上。 */
 .hero__bar {
   position: relative;
   width: 96rpx;
@@ -252,12 +275,15 @@
   box-shadow: 0 2rpx 12rpx rgba(0, 0, 0, 0.22);
   backdrop-filter: blur(20px);
   -webkit-backdrop-filter: blur(20px);
-  transition: width 0.26s ease-out, height 0.26s ease-out, border-radius 0.26s ease-out;
+  transition: width var(--bt-dur) var(--bt-ease-out), height var(--bt-dur) var(--bt-ease-out),
+    border-radius var(--bt-dur) var(--bt-ease-out),
+    background-color var(--bt-dur) var(--bt-ease-out),
+    box-shadow var(--bt-dur-slow) var(--bt-ease-out);
 }
 
 /* 展开态：向上长成竖长条，并挪到屏幕垂直中间。
    用 fixed 是为了不被 .hero 的 overflow:hidden 裁掉（.hero 没有 transform/filter，
-   所以 fixed 的包含块是视口）；left/top 各 50% + translate(-50%,-50%) 居中。
+   所以 fixed 的包含块是视口）。left/top 各 50% + 负 margin 居中。
    这里的 z-index 只在 .hero__controls 内部有效，对外靠 .hero__controls--lifted 抬高。 */
 .hero__bar--open {
   position: fixed;
@@ -265,14 +291,31 @@
   left: 50vw;
   width: 76rpx;
   height: 420rpx;
+  margin: -210rpx 0 0 -38rpx;
   border-radius: 38rpx;
-  transform: translate(-50%, -50%);
   background: rgba(255, 255, 255, 0.34);
   box-shadow: 0 8rpx 40rpx rgba(0, 0, 0, 0.34);
 }
 
+/* 形态切换动画期间：元素脱离文档流，left/top/width/height 全由内联 barGeom 给
+   （home.js 把两端的几何换算成 px 后逐帧插值）。之所以不用 scale 做：
+   非等比缩放会把圆角与内部刻度一起拉变形，看起来像被挤扁的图片。
+   fixed 且不写 left/top 时停在静态位置，因此"撤掉内联几何"那一帧不会跳。
+   时长与 home.js 的 BAR_ANIM_MS 对齐。 */
+.hero__bar--anim {
+  position: fixed;
+  margin: 0;
+  transition: left var(--bt-dur-slow) var(--bt-ease-in-out),
+    top var(--bt-dur-slow) var(--bt-ease-in-out),
+    width var(--bt-dur-slow) var(--bt-ease-in-out),
+    height var(--bt-dur-slow) var(--bt-ease-in-out),
+    border-radius var(--bt-dur-slow) var(--bt-ease-in-out),
+    background-color var(--bt-dur-slow) var(--bt-ease-in-out),
+    box-shadow var(--bt-dur-slow) var(--bt-ease-in-out);
+}
+
 /* 填充：从底部往上长。高度直接给百分比（父元素高度是明确值，能算）。
-   品牌色渐变让"高=亮"更直观。 */
+   品牌色渐变让"高=亮"更直观。拖动时要跟手，所以过渡很短。 */
 .hero__bar-fill {
   position: absolute;
   right: 0;
@@ -280,25 +323,29 @@
   left: 0;
   border-radius: 0 0 26rpx 26rpx;
   background: linear-gradient(180deg, #4fb4ff 0%, var(--bt-color-accent) 100%);
-  transition: height 0.06s linear;
+  transition: height var(--bt-dur-fill) linear, border-radius var(--bt-dur) var(--bt-ease-out);
 }
 
 .hero__bar--open .hero__bar-fill {
   border-radius: 0 0 36rpx 36rpx;
 }
 
-/* 收起态没有长条可言，填充用小圆点提示比例（缩放过渡时也不难看） */
+/* 收起态没有长条可言，填充用小刻度提示比例。显隐用 opacity/scale 而不是
+   display：display 不可插值，会硬闪一下。 */
 .hero__bar-ticks {
   position: absolute;
   top: 50%;
   left: 50%;
-  display: none;
-  transform: translate(-50%, -50%);
+  transform: translate(-50%, -50%) scale(0.7);
+  opacity: 0;
+  transition: opacity var(--bt-dur) var(--bt-ease-out),
+    transform var(--bt-dur-slow) var(--bt-ease-pop);
 }
 
 /* 展开态的分段刻度（Apple 音量条的三道横纹） */
 .hero__bar--open .hero__bar-ticks {
-  display: block;
+  opacity: 1;
+  transform: translate(-50%, -50%) scale(1);
 }
 
 .hero__bar-tick {
@@ -313,7 +360,8 @@
   margin-bottom: 0;
 }
 
-/* 数值：收起态藏在方块里（小字），展开态沉到底部之外不显示 */
+/* 数值：收起态藏在方块里（小字），展开态淡出（器乐化：刻度已表达位置）。
+   收起/展开都保持节点，靠 opacity 过渡，避免 display 切换的硬闪。 */
 .hero__bar-value {
   position: absolute;
   right: 0;
@@ -325,15 +373,21 @@
   font-weight: 600;
   text-align: center;
   text-shadow: 0 1rpx 6rpx rgba(0, 0, 0, 0.45);
+  opacity: 1;
+  transform: translateY(0);
+  transition: opacity var(--bt-dur) var(--bt-ease-out),
+    transform var(--bt-dur) var(--bt-ease-out);
 }
 
 .hero__bar--open .hero__bar-value {
-  display: none;
+  opacity: 0;
+  transform: translateY(12rpx);
+  pointer-events: none;
 }
 
 /* 展开态的遮罩：盖住整页接管「点其他位置收回」。
-   展开时 .hero__controls--lifted 抬到 36（在它之上），所以竖条仍能收到滑动；
-   控制层的空白区域设了 pointer-events: none，点空白照样落到遮罩上。 */
+   常驻节点 + opacity 过渡：收起时淡出（与竖条缩回同一拍），不做瞬消失。
+   未展开时 pointer-events:none，点击直接穿透到页面。 */
 .brightness-mask {
   position: fixed;
   top: 0;
@@ -342,6 +396,14 @@
   left: 0;
   z-index: 35;
   background: rgba(11, 12, 14, 0.28);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--bt-dur-slow) var(--bt-ease-out);
+}
+
+.brightness-mask--on {
+  opacity: 1;
+  pointer-events: auto;
 }
 
 /* 无图空态：白底上白玻璃方块看不见，换浅灰底 */
@@ -377,6 +439,10 @@
   border-radius: 50%;
   background: var(--bt-color-accent);
   box-shadow: var(--bt-shadow-accent);
+  /* 开关机是主视觉动作：底色 + 投影都过渡，别一帧跳到危险色 */
+  transition: background-color var(--bt-dur) var(--bt-ease-out),
+    box-shadow var(--bt-dur-slow) var(--bt-ease-out),
+    transform var(--bt-dur) var(--bt-ease-out);
 }
 
 /* 电源符号：开口圆环 + 竖线 */
@@ -436,14 +502,49 @@
   border-radius: var(--bt-radius-card);
   background: var(--bt-color-bg-elevated);
   box-shadow: var(--bt-shadow-card);
+  /* 整机开关切换时整列灰化/复原：灰阶与透明度一起过渡，不是硬切 */
+  transition: opacity var(--bt-dur) var(--bt-ease-out), filter var(--bt-dur) var(--bt-ease-out),
+    box-shadow var(--bt-dur) var(--bt-ease-out);
+  /* 卡片逐张入场（下同），错开一点点形成波浪而不是八张一起闪 */
+  animation: bt-rise-in var(--bt-dur-slow) var(--bt-ease-out) both;
 }
 
 .pin-card:nth-child(2n) {
   margin-right: 0;
 }
 
+/* 出现时序：2 列网格，按列错峰 40ms（7 张卡总延迟 280ms，仍在 0.4s 内）。 */
+.pin-card:nth-child(2) {
+  animation-delay: 0.04s;
+}
+.pin-card:nth-child(3) {
+  animation-delay: 0.08s;
+}
+.pin-card:nth-child(4) {
+  animation-delay: 0.12s;
+}
+.pin-card:nth-child(5) {
+  animation-delay: 0.16s;
+}
+.pin-card:nth-child(6) {
+  animation-delay: 0.2s;
+}
+.pin-card:nth-child(7) {
+  animation-delay: 0.24s;
+}
+.pin-card:nth-child(8) {
+  animation-delay: 0.28s;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pin-card {
+    animation: none;
+  }
+}
+
 /* 设备关机（整机开关 off，ADR-0032）：引脚卡灰化 + 不可操作。
-   opacity 是主视觉；filter 不支持的机型上也不会退化成"看起来可点"。 */
+   opacity/filter 由 .pin-card 的过渡接管，所以关机是"淡下去"而不是闪一下。
+   filter 不支持的机型上也不会退化成"看起来可点"。 */
 .pin-card--off {
   opacity: 0.45;
   filter: grayscale(1);
@@ -467,6 +568,7 @@
   overflow: hidden;
   border-radius: 22rpx;
   background: var(--bt-color-bg-sunken);
+  transition: background-color var(--bt-dur) var(--bt-ease-out);
 }
 
 .pin-card__img {
@@ -573,6 +675,7 @@
   padding: 48rpx;
   box-sizing: border-box;
   background: rgba(17, 24, 39, 0.45);
+  animation: bt-fade-in var(--bt-dur) var(--bt-ease-out) both;
 }
 
 .add-guide-card {
@@ -583,6 +686,8 @@
   border-radius: 40rpx;
   background: var(--bt-color-bg-elevated);
   box-shadow: var(--bt-shadow-raised);
+  /* 居中弹窗：淡入 + 从 92% 放大（bt-pop-in） */
+  animation: bt-pop-in var(--bt-dur-slow) var(--bt-ease-pop) both;
 }
 
 .add-guide__title {
@@ -615,6 +720,7 @@
   padding: 48rpx;
   box-sizing: border-box;
   background: rgba(17, 24, 39, 0.45);
+  animation: bt-fade-in var(--bt-dur) var(--bt-ease-out) both;
 }
 
 .edit-dialog {
@@ -623,6 +729,7 @@
   border-radius: 40rpx;
   background: var(--bt-color-bg-elevated);
   box-shadow: var(--bt-shadow-raised);
+  animation: bt-pop-in var(--bt-dur-slow) var(--bt-ease-pop) both;
 }
 
 .edit-dialog__title {

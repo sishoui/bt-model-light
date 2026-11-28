@@ -97,10 +97,37 @@ describe('home 页层叠与命中区约束', () => {
     expect(prop(open, 'top')).toMatch(/50/)
   })
 
-  test('展开态由 brightnessExpanded 驱动（同时抬层 + 出遮罩）', () => {
+  test('展开态由 brightnessExpanded 驱动（同时抬层 + 遮罩显隐）', () => {
     // 抬层与遮罩必须同生同灭，否则要么滑不动、要么点不回去。
-    expect(wxml).toMatch(/brightnessExpanded \? 'hero__controls--lifted'/)
-    expect(wxml).toMatch(/wx:if="\{\{brightnessExpanded\}\}"[\s\S]{0,80}brightness-mask/)
+    // 抬层条件允许多带一个 barAnim：收起动画期间竖条仍是 fixed 的，不抬层就会被遮罩压住。
+    expect(wxml).toMatch(/brightnessExpanded(?:\s*\|\|\s*barAnim)? \? 'hero__controls--lifted'/)
+    // 遮罩常驻节点、用 --on 切可见性：收起时要在节点还在的情况下淡出。
+    // 改成 wx:if 会回到"瞬间消失"，这也是这条断言存在的原因。
+    expect(wxml).toMatch(/class="brightness-mask \{\{brightnessExpanded \? 'brightness-mask--on'/)
+    const mask = ruleBody(css, '.brightness-mask')
+    expect(prop(mask, 'opacity')).toBe('0') // 收起态不可见
+    expect(prop(mask, 'pointer-events')).toBe('none') // 且不拦截点击
+    expect(prop(mask, 'transition')).not.toBe('') // 显隐是过渡，不是瞬变
+    const maskOn = ruleBody(css, '.brightness-mask--on')
+    expect(prop(maskOn, 'opacity')).toBe('1')
+    expect(prop(maskOn, 'pointer-events')).toBe('auto')
+  })
+
+  test('竖条形态切换有动画：动画期间脱离文档流 + 过渡覆盖全部几何', () => {
+    // position 从 relative 变 fixed 不可插值，所以切换期间由 JS 内联几何驱动，
+    // 样式必须为这次过渡提供 left/top/width/height 四条（缺一条就是瞬移）。
+    const anim = ruleBody(css, '.hero__bar--anim')
+    expect(prop(anim, 'position')).toBe('fixed')
+    for (const name of ['left', 'top', 'width', 'height', 'border-radius']) {
+      expect(prop(anim, 'transition')).toContain(name)
+    }
+    // 模板必须把内联几何与标志位绑上，否则样式规则永远不会生效。
+    expect(wxml).toMatch(/barAnim \? 'hero__bar--anim'/)
+    expect(wxml).toMatch(/style="\{\{barGeom\}\}"/)
+  })
+
+  test('收起动画期间控制层仍抬在遮罩之上（否则动画半途收不到手势）', () => {
+    expect(wxml).toMatch(/brightnessExpanded \|\| barAnim \? 'hero__controls--lifted'/)
   })
 
   test('竖条绑的是 catch 触摸事件，滑动不会冒泡去滚页面', () => {

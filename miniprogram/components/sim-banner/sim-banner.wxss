@@ -14,6 +14,8 @@
   background-color: var(--bt-color-warning-soft);
   backdrop-filter: blur(20px);
   -webkit-backdrop-filter: blur(20px);
+  /* 提示条随页面出现：淡入 + 轻微上浮（它会在每个页面顶部挂载一次） */
+  animation: bt-rise-in var(--bt-dur-slow) var(--bt-ease-out) both;
 }
 
 @supports not (backdrop-filter: blur(1px)) {

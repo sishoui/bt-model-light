@@ -10,6 +10,8 @@
   width: 560rpx;
   margin-left: -280rpx;
   height: 112rpx;
+  /* 切 Tab 时整块 Dock 会重新挂载：从下沿升上来，别一闪出现 */
+  animation: bt-sheet-up var(--bt-dur-slow) var(--bt-ease-out) both;
 }
 
 .dock {
@@ -30,11 +32,32 @@
   justify-content: center;
   height: 100%;
   color: var(--bt-color-label-tertiary);
-  transition: color 0.25s ease-out;
+  /* 选中态：颜色 + 图标轻微上抬（transform），切 Tab 时不是生硬换色 */
+  transition: color var(--bt-dur) var(--bt-ease-out),
+    transform var(--bt-dur-slow) var(--bt-ease-pop);
 }
 
 .dock__item--on {
   color: var(--bt-color-accent);
+  transform: translateY(-4rpx);
+}
+
+/* FAB 只在"新增设备"这一个动作上：按下去缩一下，别纹丝不动 */
+.dock__fab {
+  transition: transform var(--bt-dur) var(--bt-ease-out),
+    background-color var(--bt-dur) var(--bt-ease-out);
+}
+
+.dock__fab:active {
+  transform: scale(0.94);
+  background-color: var(--bt-color-accent-pressed);
+}
+
+.ico {
+  position: relative;
+  width: 40rpx;
+  height: 40rpx;
+  transition: transform var(--bt-dur-slow) var(--bt-ease-pop);
 }
 
 .dock__label {

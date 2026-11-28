@@ -47,6 +47,17 @@ page {
   --bt-radius-inner: 20rpx;
   --bt-radius-pill: 999rpx;
 
+  /* 动效 token（design.md §5.4）：所有宽/高/位移的变化都从这里取时长与缓动。
+     页面里不写魔法数字；ease-out 快起步慢收尾，接近 iOS 的观感。 */
+  --bt-dur-fast: 0.16s;
+  --bt-dur: 0.24s;
+  --bt-dur-slow: 0.36s;
+  /* 数值填充（亮度条 / 进度条）：拖动要跟手，所以比 bt-dur-fast 更短 */
+  --bt-dur-fill: 0.06s;
+  --bt-ease-out: cubic-bezier(0.22, 0.61, 0.36, 1);
+  --bt-ease-in-out: cubic-bezier(0.4, 0, 0.2, 1);
+  --bt-ease-pop: cubic-bezier(0.34, 1.24, 0.64, 1);
+
   /* 舞台柔光：设备图背后的光晕 */
   --bt-stage-glow: radial-gradient(
     90% 70% at 50% 34%,
@@ -249,7 +260,7 @@ page {
   color: var(--bt-color-accent);
   font-size: 34rpx;
   line-height: 1;
-  transition: background-color 0.25s ease-out, transform 0.25s ease-out;
+  transition: background-color var(--bt-dur) var(--bt-ease-out), transform var(--bt-dur) var(--bt-ease-out);
 }
 
 /* 选中/激活态：实心品牌色 + 白图标 */
@@ -557,7 +568,7 @@ page {
   font-size: 26rpx;
   line-height: 64rpx;
   font-weight: 500;
-  transition: background-color 0.25s ease-out, color 0.25s ease-out, box-shadow 0.25s ease-out;
+  transition: background-color var(--bt-dur) var(--bt-ease-out), color var(--bt-dur) var(--bt-ease-out), box-shadow var(--bt-dur) var(--bt-ease-out);
 }
 
 .bt-segmented__item--on {
@@ -594,7 +605,7 @@ page {
   line-height: 88rpx;
   font-weight: 600;
   box-sizing: border-box;
-  transition: background-color 0.25s ease-out, transform 0.25s ease-out, opacity 0.25s ease-out;
+  transition: background-color var(--bt-dur) var(--bt-ease-out), transform var(--bt-dur) var(--bt-ease-out), opacity var(--bt-dur) var(--bt-ease-out);
 }
 
 .bt-btn::after {
@@ -633,10 +644,62 @@ page {
 
 /* ===== 按压反馈（design.md §5.4） ===== */
 .bt-pressable {
-  transition: transform 0.25s ease-out, opacity 0.25s ease-out;
+  transition: transform var(--bt-dur) var(--bt-ease-out), opacity var(--bt-dur) var(--bt-ease-out);
 }
 
 .bt-pressable:active {
   transform: scale(0.975);
   opacity: 0.85;
+}
+
+/* ===== 动效语汇 =====
+   规矩只有一条：凡是"宽 / 高 / 位置 / 显隐"会变的地方，都要有过渡或关键帧，
+   不允许瞬变。关键帧集中定义在这里，各页用 animation 直接引用——不再额外包一层
+   工具类，因为实际用法都是"某个元素在自己的规则里声明动画"，多一层类名只是噪音。
+
+     bt-fade-in    淡入（遮罩、提示条、图片、状态文案）
+     bt-rise-in    淡入 + 轻微上浮（列表行、卡片、卡内区块）
+     bt-pop-in     淡入 + 从 92% 放大（居中弹窗）
+     bt-sheet-up   自底部升起（底部弹板 / 悬浮 Dock）
+
+   `both` 让元素停在关键帧终点，不依赖终态样式；
+   带 transform 的动画会成为子孙 fixed 节点的包含块，内部浮层要留意（各页有注释）。 */
+@keyframes bt-fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes bt-rise-in {
+  from {
+    opacity: 0;
+    transform: translateY(16rpx);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes bt-pop-in {
+  from {
+    opacity: 0;
+    transform: scale(0.92);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@keyframes bt-sheet-up {
+  from {
+    transform: translateY(100%);
+  }
+  to {
+    transform: translateY(0);
+  }
 }

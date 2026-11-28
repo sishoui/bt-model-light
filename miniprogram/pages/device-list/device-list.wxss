@@ -10,6 +10,8 @@
   padding: 16rpx;
   margin: 0 0 24rpx;
   overflow: hidden;
+  /* 列表从云端/本机加载完成后逐张入场；单张卡的尺寸稳定，只做淡入上浮 */
+  animation: bt-rise-in var(--bt-dur-slow) var(--bt-ease-out) both;
 }
 
 .device-card__media {
@@ -69,6 +71,7 @@
   font-weight: 500;
   backdrop-filter: blur(12px);
   -webkit-backdrop-filter: blur(12px);
+  transition: color var(--bt-dur) var(--bt-ease-out);
 }
 
 .device-card__badge--online {
@@ -133,6 +136,7 @@
   align-items: center;
   justify-content: space-between;
   padding: 24rpx 28rpx;
+  animation: bt-rise-in var(--bt-dur) var(--bt-ease-out) both;
 }
 
 .found-row__info {
@@ -168,7 +172,8 @@
 }
 
 /* RSSI 信号曲线：一排细柱（高=信号强度百分比），占行内固定宽度。
-   扫描每次上报追加一根，40 根封顶（环形缓冲）。 */
+   扫描每次上报追加一根，40 根封顶（环形缓冲）。
+   柱子高度是内联百分比 → 过渡让新采样"顶上去"而不是瞬间换高。 */
 .rssi-spark {
   display: flex;
   align-items: flex-end;
@@ -184,6 +189,19 @@
   min-width: 2rpx;
   border-radius: 2rpx 2rpx 0 0;
   background: var(--bt-color-success);
+  transform-origin: 50% 100%;
+  /* 入场：从零长到当前信号强度（新奇柱的首次绘制） */
+  animation: rssi-bar-grow var(--bt-dur) var(--bt-ease-pop) both;
+  transition: height var(--bt-dur) var(--bt-ease-out);
+}
+
+@keyframes rssi-bar-grow {
+  from {
+    transform: scaleY(0);
+  }
+  to {
+    transform: scaleY(1);
+  }
 }
 
 /* 新增按钮区 */

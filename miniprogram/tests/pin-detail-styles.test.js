@@ -210,4 +210,54 @@ describe('pin-detail 竖向时间轴布局约束', () => {
   test('左轴圆点同时是时长入口：数据绑 kind="duration"', () => {
     expect(wxml).toMatch(/data-kind="duration"[\s\S]{0,200}onToggleGauge/)
   })
+
+  // ---- 加/删图层的过渡（实测"点了没动画"的回归） ------------------------------
+
+  test('图层两种形态是常驻节点 + 高度互斥展开，不用 wx:if 换节点', () => {
+    // 根因：wx:if 会把整块节点销毁重建，任何 transition 都插不进"旧→新"的过程。
+    // 现在两套内容都常驻，靠 --open 切 grid-template-rows: 0fr ↔ 1fr。
+    const emptyIdx = wxml.indexOf('layer-row__content layer-row__content--')
+    expect(emptyIdx).toBeGreaterThan(-1)
+    // 空槽与已配置各有一个 content 容器，且互斥。
+    const opens = wxml.match(/layer-row__content--\{\{layer\.empty \? 'open' : 'closed'\}\}/g) || []
+    const closes = wxml.match(/layer-row__content--\{\{layer\.empty \? 'closed' : 'open'\}\}/g) || []
+    expect(opens).toHaveLength(1)
+    expect(closes).toHaveLength(1)
+
+    const content = ruleBody(css, '.layer-row__content')
+    expect(prop(content, 'grid-template-rows')).toBe('0fr')
+    expect(prop(content, 'transition')).not.toBe('')
+    const open = ruleBody(css, '.layer-row__content--open')
+    expect(prop(open, 'grid-template-rows')).toBe('1fr')
+    // 过渡期间内容不能溢出（与数字轴同一约束）。
+    expect(prop(ruleBody(css, '.layer-row__inner'), 'overflow')).toBe('hidden')
+  })
+
+  test('空槽的磁贴/删除按钮靠类名收起，不是 wx:if 直接摘掉', () => {
+    // 磁贴与删除按钮只在已配置时可用，但节点必须常驻才能播"缩进去"。
+    expect(wxml).toMatch(/effect-tile--gone/)
+    expect(wxml).toMatch(/layer-row__del--gone/)
+    expect(wxml).not.toMatch(/wx:if="\{\{!layer\.empty\}\}"[\s\S]{0,120}effect-tile/)
+
+    const tile = ruleBody(css, '.effect-tile--gone')
+    expect(prop(tile, 'opacity')).toBe('0')
+    expect(prop(tile, 'max-width')).toBe('0')
+    // 收起动画要真的能播：基类必须过渡 max-width。
+    expect(prop(ruleBody(css, '.effect-tile'), 'transition')).toContain('max-width')
+    const del = ruleBody(css, '.layer-row__del--gone')
+    expect(prop(del, 'width')).toBe('0')
+    expect(prop(ruleBody(css, '.layer-row__del'), 'transition')).toContain('width')
+  })
+
+  test('空槽虚线框不参与布局（border 会让换态时整行重排）', () => {
+    // 描边走 ::after 绝对定位；行本身不能有 border。
+    const row = ruleBody(css, '.layer-row')
+    expect(prop(row, 'border')).toBe('')
+    const frame = ruleBody(css, '.layer-row::after')
+    expect(prop(frame, 'position')).toBe('absolute')
+    expect(prop(frame, 'border')).not.toBe('')
+    // 显隐是透明度过渡，不是 display 切换。
+    expect(prop(frame, 'opacity')).toBe('0')
+    expect(prop(ruleBody(css, '.layer-row--empty::after'), 'opacity')).toBe('1')
+  })
 })

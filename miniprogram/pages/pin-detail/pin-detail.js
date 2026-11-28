@@ -277,10 +277,18 @@ const LAYER_SLOTS = [
   { slot: 1, role: '动效' },
 ]
 
+// 图层身份 = 槽位，而非"第几次创建"。必须**跨加/删/换灯效保持不变**：
+// WXML 拿它当 wx:key，一变模板就把整行拆掉重建，行内的高度/透明度过渡来不及播
+// ——这是"加/删图层看不到过渡"的根因。槽位在每阶段内唯一（0/1）；
+// 用字符串是为了不与 wx:key 的数组下标语义混淆。
+function layerLid(slot) {
+  return `layer-${slot}`
+}
+
 // 空槽占位：卡片渲染用（保留在数组里让两格位置固定），不参与下发编码。
 function emptyLayer(slot) {
   return {
-    lid: `slot-${slot}`,
+    lid: layerLid(slot),
     slot,
     role: LAYER_SLOTS[slot].role,
     empty: true,
@@ -315,11 +323,14 @@ function splitFields(fields) {
 function makeLayer(effectId, params, lid, slot) {
   const fields = buildParamFields(effectId, params)
   const card = buildLayerCard(fields)
+  const at = slot || 0
   return Object.assign(
     {
-      lid: lid || uid(),
-      slot: slot || 0,
-      role: LAYER_SLOTS[slot || 0].role,
+      // 身份跟槽位走（见 layerLid）：换灯效、删了再建都保持一致，
+      // 否则模板会重建整行，行内过渡全部失效。
+      lid: lid || layerLid(at),
+      slot: at,
+      role: LAYER_SLOTS[at].role,
       empty: false,
       effect: effectId,
       effectName: EFFECT_LABELS[effectId] || `效果 ${effectId}`,
