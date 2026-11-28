@@ -583,6 +583,124 @@ describe('home 页（#25）', () => {
     expect(page.data.pins[0].img).toBe('x.png')
   })
 
+  // ---- 长按引脚卡改名/换图 ------------------------------------------------------
+
+  test('长按引脚卡：弹窗回填该引脚的自定义名与图（不是兜底的"引脚 N"）', () => {
+    const dev = saveDevice({ name: 'A', deviceId: 'dev-1' })
+    saveDeviceConfig(dev.id, {
+      pins: [
+        { pin: 0, configured: true, name: '客厅灯带', img: 'a.png', groups: [{}] },
+        { pin: 1, configured: true, groups: [{}] }, // 没自定义名：应回填空串
+      ],
+    })
+    app.globalData.currentDeviceId = dev.id
+    const page = loadPage(HOME, app)
+    page.onShow()
+
+    page.onPinLongPress({ currentTarget: { dataset: { pin: 0 } } })
+    expect(page.data.editing).toBe(true)
+    expect(page.data.editTarget).toBe('pin')
+    expect(page.data.editPin).toBe(0)
+    expect(page.data.draftName).toBe('客厅灯带')
+    expect(page.data.draftImg).toBe('a.png')
+
+    // 默认名不进草稿：否则一保存就把"引脚 2"固化成自定义名。
+    page.onEditCancel()
+    page.onPinLongPress({ currentTarget: { dataset: { pin: 1 } } })
+    expect(page.data.draftName).toBe('')
+  })
+
+  test('引脚改名/换图 → 落盘到该引脚配置，且不产生空口下发', async () => {
+    const dev = saveDevice({ name: 'A', deviceId: 'dev-1' })
+    saveDeviceConfig(dev.id, { version: 1, pins: [samplePin({ img: '' })] })
+    app.globalData.currentDeviceId = dev.id
+    const client = fakeClient(true)
+    setCurrentBleClient(client)
+
+    const page = loadPage(HOME, app)
+    page.onShow()
+    page.onPinLongPress({ currentTarget: { dataset: { pin: 0 } } })
+    page.onDraftNameInput({ detail: { value: '书桌灯' } })
+    page.setData({ draftImg: 'new.png' })
+    page.onEditSave()
+
+    expect(page.data.editing).toBe(false)
+    const saved = getDeviceConfig(dev.id).pins.find((p) => p.pin === 0)
+    expect(saved.name).toBe('书桌灯')
+    expect(saved.img).toBe('new.png')
+    // 灯组原样保留（改名不该动灯效）。
+    expect(saved.groups).toHaveLength(1)
+    // 首页卡片立即反映。
+    expect(page.data.pins[0].name).toBe('书桌灯')
+    expect(page.data.pins[0].img).toBe('new.png')
+    // 名称/图片不参与协议编码 → 不发配置帧。
+    await flush()
+    expect(client.sendCmd).not.toHaveBeenCalled()
+  })
+
+  test('未配置引脚长按改名 → 建条目但不算"已配置"（不改固件语义）', () => {
+    const dev = saveDevice({ name: 'A', deviceId: 'dev-1' })
+    app.globalData.currentDeviceId = dev.id
+    const page = loadPage(HOME, app)
+    page.onShow()
+    expect(page.data.pins[3].configured).toBe(false)
+
+    page.onPinLongPress({ currentTarget: { dataset: { pin: 3 } } })
+    page.onDraftNameInput({ detail: { value: '窗边' } })
+    page.onEditSave()
+
+    const saved = getDeviceConfig(dev.id).pins.find((p) => p.pin === 3)
+    expect(saved.name).toBe('窗边')
+    expect(saved.configured).toBeFalsy()
+    // 首页仍然显示它（不再是虚线空卡，但仍标"未配置"）。
+    expect(page.data.pins[3].name).toBe('窗边')
+    expect(page.data.pins[3].configured).toBe(false)
+    expect(page.data.pins[3].empty).toBe(false)
+  })
+
+  test('未配置引脚长按后什么都不填 → 不落盘（不凭空造条目）', () => {
+    const dev = saveDevice({ name: 'A', deviceId: 'dev-1' })
+    app.globalData.currentDeviceId = dev.id
+    const page = loadPage(HOME, app)
+    page.onShow()
+
+    page.onPinLongPress({ currentTarget: { dataset: { pin: 5 } } })
+    page.onEditSave()
+    expect(getDeviceConfig(dev.id)).toBe(null)
+  })
+
+  test('设备关机时长按引脚卡不弹窗（与点击同一道闸，ADR-0032）', () => {
+    const dev = saveDevice({ name: 'A', deviceId: 'dev-1' })
+    saveDeviceConfig(dev.id, { version: 1, pins: [samplePin()] })
+    app.globalData.currentDeviceId = dev.id
+    const page = loadPage(HOME, app)
+    page.onShow()
+    page.setData({ power: false })
+
+    page.onPinLongPress({ currentTarget: { dataset: { pin: 0 } } })
+    expect(page.data.editing).toBe(false)
+  })
+
+  test('长按舞台仍改设备名/图（引脚编辑不影响原路径）', () => {
+    const dev = saveDevice({ name: 'BTLight_A1B2', deviceId: 'dev-1' })
+    // 设备图只在更新分支写（saveDevice 新建时只接 name/deviceId），这里补一次。
+    saveDevice({ id: dev.id, name: 'BTLight_A1B2', img: 'dev.png' })
+    app.globalData.currentDeviceId = dev.id
+    const page = loadPage(HOME, app)
+    page.onShow()
+
+    page.onHeroLongPress()
+    expect(page.data.editTarget).toBe('device')
+    expect(page.data.draftName).toBe('BTLight_A1B2')
+    expect(page.data.draftImg).toBe('dev.png')
+
+    page.onDraftNameInput({ detail: { value: '客厅主灯' } })
+    page.onEditSave()
+    expect(listDevices()[0].name).toBe('客厅主灯')
+    // 设备改名不该动引脚配置。
+    expect(getDeviceConfig(dev.id)).toBe(null)
+  })
+
   // ---- 引脚卡片灯带开关（ADR-0028） ------------------------------------------
 
   test('开关关闭 → 落盘 + 立即下发（不等防抖）blob 该引脚无灯组（真灭），打开恢复', async () => {

@@ -5,9 +5,9 @@
 .hero {
   position: relative;
   width: 100%;
-  height: 60vh;
-  min-height: 720rpx;
-  max-height: 1000rpx;
+  height: 38vh;
+  min-height: 520rpx;
+  max-height: 620rpx;
   overflow: hidden;
   background: var(--bt-color-bg-elevated);
 }
@@ -196,16 +196,17 @@
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 20rpx;
-  padding-bottom: 280rpx;
+  gap: 16rpx;
+  /* 给底部控制浮层留位置：舞台矮了，留白跟着收，否则灯泡会顶到设备名上 */
+  padding-bottom: 160rpx;
 }
 
 .hero__placeholder-bulb {
   display: flex;
   align-items: center;
   justify-content: center;
-  width: 152rpx;
-  height: 152rpx;
+  width: 120rpx;
+  height: 120rpx;
   border-radius: 50%;
   background: var(--bt-color-bg-elevated);
   box-shadow: var(--bt-shadow-raised);
@@ -493,14 +494,17 @@
   padding: 0 32rpx;
 }
 
+/* 卡片就是一张图：媒体区铺满整卡，名称/灯组数压在图上，不再单独占一行高度。
+   宽度由 2 列网格决定，高度只由媒体区的比例决定。 */
 .pin-card {
+  position: relative;
   box-sizing: border-box;
   width: calc((100% - 20rpx) / 2);
   margin-right: 20rpx;
   margin-bottom: 20rpx;
-  padding: 16rpx;
+  overflow: hidden;
   border-radius: var(--bt-radius-card);
-  background: var(--bt-color-bg-elevated);
+  background: var(--bt-color-bg-sunken);
   box-shadow: var(--bt-shadow-card);
   /* 整机开关切换时整列灰化/复原：灰阶与透明度一起过渡，不是硬切 */
   transition: opacity var(--bt-dur) var(--bt-ease-out), filter var(--bt-dur) var(--bt-ease-out),
@@ -550,30 +554,54 @@
   filter: grayscale(1);
 }
 
-/* 未配置引脚：虚线边框占位卡（点击进入配置） */
+/* 未配置引脚：虚线描边占位卡（点击进入配置）。
+   描边用 border 就够：卡片是 border-box，内容盒只窄 4rpx，与已配置卡的高低差
+   落在 3rpx 以内，肉眼不可见。 */
 .pin-card--empty {
   background: transparent;
   border: 2rpx dashed var(--bt-color-label-quaternary);
   box-shadow: none;
 }
 
-/* 方形媒体区：图片铺满，未配置时用数字胶囊占位 */
+/* 媒体区铺满整卡（不再内缩），未配置时用数字占位。
+   取 4/3 而不是 1/1：卡片整体矮一档，首屏能多露出一行引脚。 */
 .pin-card__media {
   position: relative;
   display: flex;
   align-items: center;
   justify-content: center;
   width: 100%;
-  aspect-ratio: 1 / 1;
+  aspect-ratio: 4 / 3;
   overflow: hidden;
-  border-radius: 22rpx;
+  border-radius: inherit;
   background: var(--bt-color-bg-sunken);
   transition: background-color var(--bt-dur) var(--bt-ease-out);
 }
 
+/* 有图时媒体区不露底色（图片本身盖满），删掉这条也没区别——留着是为了
+   图片缩放/加载中那一瞬不闪出灰底。 */
+.pin-card--filled .pin-card__media {
+  background: transparent;
+}
+
 .pin-card__img {
+  position: absolute;
+  top: 0;
+  left: 0;
+  display: block;
   width: 100%;
   height: 100%;
+}
+
+/* 底部压暗：名称/灯组数压在图上仍读得清（无图不渲染） */
+.pin-card__scrim {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  background: linear-gradient(180deg, rgba(0, 0, 0, 0) 46%, rgba(0, 0, 0, 0.58) 100%);
+  pointer-events: none;
 }
 
 /* 未配置/无图引脚：大数字（引脚号）作为视觉主体 */
@@ -588,17 +616,23 @@
   color: var(--bt-color-label-quaternary);
 }
 
-/* 右上 开关：小卡缩到 0.62 贴顶右，避免遮住主体 */
+/* 右上 开关：小卡缩到 0.62 贴顶右。媒体区铺满整卡后 2rpx 会贴着圆角，
+   往里让一点，别让开关压到裁切弧上。 */
 .pin-card__switch {
   position: absolute;
-  top: 2rpx;
-  right: 2rpx;
+  top: 8rpx;
+  right: 8rpx;
   transform: scale(0.62);
   transform-origin: top right;
 }
 
+/* 名称/灯组数压在图片下缘，不再占卡片额外高度 */
 .pin-card__foot {
-  padding: 14rpx 6rpx 4rpx;
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  padding: 10rpx 18rpx 14rpx;
 }
 
 .pin-card__name {
@@ -612,6 +646,12 @@
   white-space: nowrap;
 }
 
+/* 有图时文字压在图上：改白字 + 投影（与首页舞台同一套语汇） */
+.pin-card--filled .pin-card__name {
+  color: #ffffff;
+  text-shadow: 0 2rpx 10rpx rgba(0, 0, 0, 0.45);
+}
+
 .pin-card__info {
   display: block;
   overflow: hidden;
@@ -621,6 +661,11 @@
   line-height: 30rpx;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.pin-card--filled .pin-card__info {
+  color: rgba(255, 255, 255, 0.82);
+  text-shadow: 0 2rpx 10rpx rgba(0, 0, 0, 0.45);
 }
 
 /* ===== 空态 ===== */

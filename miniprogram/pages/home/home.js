@@ -114,10 +114,13 @@ Page({
     img: '', // 设备图片（空串显示"暂无图片"占位）
     // 引脚卡片列表（固定 8 个硬件引脚，不可增删；未配置引脚为占位卡）。
     pins: [],
-    // 长按大图卡编辑弹窗
+    // 长按编辑弹窗：舞台长按改设备名/图，引脚卡长按改该引脚名/图。
+    // 两者字段一致，共用一套弹窗与草稿（draftName/draftImg），editTarget 只切标题文案。
     editing: false, // 弹窗是否显示
-    draftName: '', // 弹窗内编辑的设备名草稿
-    draftImg: '', // 弹窗内编辑的占位图路径草稿
+    editTarget: 'device', // 'device' | 'pin'
+    editPin: 0, // editTarget === 'pin' 时的引脚号
+    draftName: '', // 弹窗内编辑的名称草稿
+    draftImg: '', // 弹窗内编辑的图片路径草稿
     // 新手引导：首次打开空态时展示一次（Storage 记录关闭）
     showAddGuide: false,
   },
@@ -235,21 +238,28 @@ Page({
       power = getDevicePower(currentId)
       if (!this._dragOrigin) brightness = getDeviceBrightness(currentId)
       // 固定 8 个引脚：硬件引脚不可增删，未配置的显示占位卡（点击进入配置）。
+      // configured 仍只表示"配了灯组"；只改过名称/图片的引脚条目也要读出来，
+      // 否则长按改完名就从首页消失了。
       const cfg = getDeviceConfig(currentId)
-      const cfgPins = (cfg && Array.isArray(cfg.pins) ? cfg.pins : []).filter(
-        (p) => p && p.configured
-      )
+      const cfgPins = (cfg && Array.isArray(cfg.pins) ? cfg.pins : []).filter((p) => p && p.pin >= 0)
       const pinCount = GEN.LIMITS.pinCount
       for (let i = 0; i < pinCount; i++) {
         const p = cfgPins.find((e) => e.pin === i)
+        const configured = !!(p && p.configured)
+        const customName = (p && p.name) || ''
+        const img = (p && p.img) || ''
         pins.push({
           pin: i,
-          configured: !!p,
-          name: (p && p.name) || `引脚 ${i + 1}`,
+          configured,
+          name: customName || `引脚 ${i + 1}`,
+          // 草稿回填用：空串表示还是默认名（编辑框留空显示占位符）。
+          customName,
           // 灯带开关：只有显式 power === false 才算关（老配置无该字段 → 开，ADR-0028）。
           power: !(p && p.power === false),
-          img: (p && p.img) || '',
-          info: p ? `${p.groups.length} 个灯组` : '未配置',
+          img,
+          // 有名称或图的引脚即使没配灯组也不再是"空白占位"（虚线卡配图很怪）。
+          empty: !configured && !customName && !img,
+          info: configured ? `${p.groups.length} 个灯组` : '未配置',
         })
       }
     }
@@ -518,12 +528,33 @@ Page({
     autoSync.scheduleBrightness(currentId, value)
   },
 
-  // ---- 长按大图卡 → 编辑设备名 / 占位图 ------------------------------------
+  // ---- 长按 → 编辑名称 / 图片 ------------------------------------------------
+  // 舞台长按改设备名与设备图；引脚卡长按改该引脚名与引脚图。
+  // 引脚名称/图片是纯本地展示字段（configCodec 编码时忽略），所以只落 Storage，
+  // 不排下发——改名不该产生空口流量。
   onHeroLongPress() {
     this.setData({
       editing: true,
+      editTarget: 'device',
+      editPin: 0,
       draftName: this.data.deviceName,
       draftImg: this.data.img,
+    })
+  },
+
+  // 引脚卡长按：设备关机时卡片整体不可操作（ADR-0032），与点击同一道闸。
+  onPinLongPress(e) {
+    if (!this.data.power) return
+    const pin = Number(e.currentTarget.dataset.pin)
+    const card = this.data.pins.find((p) => p && p.pin === pin)
+    if (!card) return
+    this.setData({
+      editing: true,
+      editTarget: 'pin',
+      editPin: pin,
+      // 回填用户自定义名（不是"引脚 N"这个兜底文案），否则一长按就把默认名存成自定义名。
+      draftName: card.customName,
+      draftImg: card.img,
     })
   },
 
@@ -560,10 +591,15 @@ Page({
     this.setData({ editing: false })
   },
 
-  // 保存：写回 deviceStore（device.name / device.img），并刷新页面展示。
+  // 保存：按 editTarget 写回设备或引脚，然后刷新页面展示。
   onEditSave() {
-    const app = getApp()
-    const currentId = (app && app.globalData && app.globalData.currentDeviceId) || null
+    if (this.data.editTarget === 'pin') this._savePinEdit()
+    else this._saveDeviceEdit()
+    this.setData({ editing: false })
+  },
+
+  _saveDeviceEdit() {
+    const currentId = this._currentDeviceId()
     if (currentId) {
       const saved = saveDevice({
         id: currentId,
@@ -576,8 +612,32 @@ Page({
     this.setData({
       deviceName: this.data.draftName,
       img: this.data.draftImg,
-      editing: false,
     })
+  },
+
+  // 引脚名称/图片只存本地配置：configCodec 编码时忽略这两个字段，所以改名的
+  // 编码结果与改前逐字节相同，不排下发（改名不该产生空口流量）。
+  _savePinEdit() {
+    const currentId = this._currentDeviceId()
+    if (!currentId) return
+    const pin = this.data.editPin
+    const base = getDeviceConfig(currentId)
+    const pins = base && Array.isArray(base.pins) ? base.pins.map((p) => Object.assign({}, p)) : []
+    const idx = pins.findIndex((p) => p && p.pin === pin)
+    const name = this.data.draftName
+    const img = this.data.draftImg
+
+    if (idx < 0) {
+      // 没有灯组配置时无从"配置"，只在真的有名称或图片时才建条目。
+      // 不写 configured：它表示"配了灯组"，改个名字不该让固件以为这条引脚有内容。
+      if (!name && !img) return
+      pins.push({ pin, name, power: true, img })
+    } else {
+      pins[idx] = Object.assign({}, pins[idx], { name, img })
+    }
+    pins.sort((a, b) => a.pin - b.pin)
+    saveDeviceConfig(currentId, { version: (base && base.version) || 1, pins })
+    this._refresh()
   },
 
   // 引脚卡片内 switch 的 catchtap 占位：阻止点击冒泡到卡片（不触发跳转）。

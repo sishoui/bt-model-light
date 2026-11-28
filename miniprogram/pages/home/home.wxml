@@ -90,22 +90,33 @@
   </view>
 
   <!-- ===== 引脚卡片：2 列网格（固定 8 个硬件引脚，未配置为虚线占位卡） =====
-       设备关机（整机开关 off，ADR-0032）→ 整列置灰且不可操作。 -->
+       设备关机（整机开关 off，ADR-0032）→ 整列置灰且不可操作。
+       卡片就是一块图：名称/灯组数压在图上，不占额外高度。 -->
   <block wx:if="{{pins.length}}">
     <view class="bt-section-title">引脚</view>
     <view class="pin-grid">
       <view
         wx:for="{{pins}}"
         wx:key="pin"
-        class="pin-card {{item.configured ? '' : 'pin-card--empty'}} {{power ? 'bt-pressable' : 'pin-card--off'}}"
+        class="pin-card {{item.empty ? 'pin-card--empty' : ''}} {{item.img ? 'pin-card--filled' : ''}} {{power ? 'bt-pressable' : 'pin-card--off'}}"
         data-pin="{{item.pin}}"
         bindtap="onTapPin"
+        bindlongpress="onPinLongPress"
       >
         <view class="pin-card__media">
           <image wx:if="{{item.img}}" class="pin-card__img" src="{{item.img}}" mode="aspectFill" />
           <view wx:else class="pin-card__icon">{{item.pin + 1}}</view>
-          <!-- 右上 灯带开关（仅已配置引脚）：catchtap 阻止冒泡跳转，状态走 bindchange -->
-          <view wx:if="{{item.configured}}" class="pin-card__switch" data-pin="{{item.pin}}" catchtap="noop">
+          <!-- 底部压暗：文字压在图上仍读得清（无图不渲染） -->
+          <view wx:if="{{item.img}}" class="pin-card__scrim"></view>
+          <!-- 右上 灯带开关（仅已配置引脚）：catchtap 阻止冒泡跳转，状态走 bindchange。
+               也拦住长按，否则长按开关会弹出引脚编辑。 -->
+          <view
+            wx:if="{{item.configured}}"
+            class="pin-card__switch"
+            data-pin="{{item.pin}}"
+            catchtap="noop"
+            catchlongpress="noop"
+          >
             <switch
               checked="{{item.power}}"
               disabled="{{!power}}"
@@ -113,10 +124,11 @@
               bindchange="onPinPowerChange"
             />
           </view>
-        </view>
-        <view class="pin-card__foot">
-          <text class="pin-card__name">{{item.name}}</text>
-          <text class="pin-card__info">{{item.info}}</text>
+          <!-- 名称/灯组数压在图片下缘 -->
+          <view class="pin-card__foot">
+            <text class="pin-card__name">{{item.name}}</text>
+            <text class="pin-card__info">{{item.info}}</text>
+          </view>
         </view>
       </view>
     </view>
@@ -142,22 +154,23 @@
   </view>
 </view>
 
-<!-- 编辑设备弹窗（长按舞台触发） -->
+<!-- 编辑弹窗：长按舞台改设备名/占位图，长按引脚卡片改该引脚名/图。
+     同一个弹窗，靠 editTarget 切标题与占位文案（设备与引脚的字段完全一样）。 -->
 <view wx:if="{{editing}}" class="edit-mask" bindtap="onEditCancel">
   <view class="edit-dialog" catchtap="noop">
-    <view class="edit-dialog__title">编辑设备</view>
+    <view class="edit-dialog__title">{{editTarget === 'pin' ? '编辑引脚' : '编辑设备'}}</view>
     <view class="edit-dialog__field">
-      <text class="edit-dialog__label">设备名称</text>
+      <text class="edit-dialog__label">{{editTarget === 'pin' ? '引脚名称' : '设备名称'}}</text>
       <input
         class="edit-dialog__input"
         value="{{draftName}}"
-        placeholder="未连接设备"
+        placeholder="{{editTarget === 'pin' ? '引脚 ' + (editPin + 1) : '未连接设备'}}"
         placeholder-class="edit-dialog__placeholder"
         bindinput="onDraftNameInput"
       />
     </view>
     <view class="edit-dialog__field">
-      <text class="edit-dialog__label">设备图片</text>
+      <text class="edit-dialog__label">{{editTarget === 'pin' ? '引脚图片' : '设备图片'}}</text>
       <view class="edit-dialog__img-row">
         <image wx:if="{{draftImg}}" class="edit-dialog__img-preview" src="{{draftImg}}" mode="aspectFill" />
         <view wx:else class="edit-dialog__img-preview edit-dialog__img-preview--empty">
