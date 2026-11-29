@@ -1,4 +1,4 @@
-// 图表辅助纯函数层：渐变色标 / 时间轴 / 错误聚合 / 亮度历史 / RSSI 采样。
+// 图表辅助纯函数层：渐变色标 / 时间轴 / 错误聚合 / RSSI 采样。
 // 全部无 wx / BLE 依赖（Storage 通过注入的读写函数），Jest 直接可测。
 // 图表渲染（canvas / CSS gradient）由页面负责，本文件只产出数据。
 
@@ -66,49 +66,6 @@ function _fieldHex(fields, name, fallback) {
   return fallback
 }
 
-// ---- 阶段时间轴（泳道甘特数据） -----------------------------------------------
-// 把 steps[] + transition 转成"时间轴段"数组：每段含 x/width（0..1 归一化）、
-// layers 子段（按各自在层叠中的相对权重均分）、transition 区间标记。
-// 时长单位 = 秒（UI 显示），内部用相对比例即可。
-
-function buildTimeline(steps) {
-  const list = Array.isArray(steps) ? steps : []
-  const total = list.reduce((s, st) => s + Math.max(0.1, Number(st.duration) || 1), 0) || 1
-  let cursor = 0
-  return list.map((st, i) => {
-    const dur = Math.max(0.1, Number(st.duration) || 1)
-    const x = cursor / total
-    const w = dur / total
-    cursor += dur
-    // 过渡区间：transition>0 时在段尾留 transition/ (duration+transition) 比例的斜纹带。
-    const trans = Number(st.transition) || 0 // 0=无 1=淡入淡出 2=平滑
-    const transRatio = trans > 0 ? Math.min(0.3, (dur * 0.15) / total) : 0
-    // 空槽（占位对象，无 effect）不画子条；两格都空的阶段不产生任何子条。
-    const filled = (st.layers || [])
-      .map((l, li) => ({ l, li }))
-      .filter((it) => it.l && it.l.effect)
-    const layers = filled.map((it) => ({
-      li: it.li,
-      effect: it.l.effect,
-      color: effectColor(it.l.effect),
-      // 图层在段内横向均分（视觉上叠在同一时间窗，拆成子条便于区分）。
-      x: x,
-      w: w / Math.max(1, filled.length),
-    }))
-    return {
-      si: i,
-      name: st.name || `阶段${i + 1}`,
-      duration: dur,
-      x,
-      w,
-      transition: trans,
-      transX: x + w - transRatio,
-      transW: transRatio,
-      layers,
-    }
-  })
-}
-
 // ---- 错误日志分布（mine 页柱状图） ---------------------------------------------
 // 把 error_log 条目聚合成"最近 N 天"的桶：[{label, count}]，label 为 M/D。
 
@@ -139,38 +96,6 @@ function aggregateErrorLog(log, days) {
     }
   }
   return buckets
-}
-
-// ---- 亮度历史（home 页 sparkline） --------------------------------------------
-// 本地存最近 N 个 (ts, value) 点，供 canvas 画折线。
-// 存储键由调用方传入（deviceStore 风格 'brightness_hist_<deviceId>'）。
-
-const BRIGHTNESS_HIST_MAX = 60
-
-function loadBrightnessHistory(storageGet, key) {
-  const raw = storageGet(key)
-  if (!raw) return []
-  try {
-    const arr = JSON.parse(raw)
-    return Array.isArray(arr) ? arr.filter((p) => p && isFinite(p.ts) && isFinite(p.v)) : []
-  } catch (e) {
-    return []
-  }
-}
-
-function pushBrightnessHistory(storageGet, storageSet, key, value, now) {
-  const ts = now || Date.now()
-  const v = clampInt(value, 0, 255)
-  let hist = loadBrightnessHistory(storageGet, key)
-  // 同一秒内多次拖动只保最后一个点（滑块 bindchanging 高频）。
-  if (hist.length && ts - hist[hist.length - 1].ts < 1000) {
-    hist[hist.length - 1] = { ts, v }
-  } else {
-    hist.push({ ts, v })
-  }
-  while (hist.length > BRIGHTNESS_HIST_MAX) hist.shift()
-  storageSet(key, JSON.stringify(hist))
-  return hist
 }
 
 // ---- RSSI 采样（device-list 扫描结果 sparkline） -------------------------------
@@ -204,14 +129,10 @@ function createRssiSampler(maxPoints) {
 }
 
 module.exports = {
-  BRIGHTNESS_HIST_MAX,
   RAINBOW_STOPS,
   EFFECT_COLORS,
   effectColor,
   layerGradientCss,
-  buildTimeline,
   aggregateErrorLog,
-  loadBrightnessHistory,
-  pushBrightnessHistory,
   createRssiSampler,
 }

@@ -1,0 +1,140 @@
+/* 设计 token 唯一真源（design.md §3）。
+ *
+ * 为什么要单独抽一个文件：自定义 tabBar（custom-tab-bar）渲染在 page 元素之外，
+ * 拿不到 app.wxss 里 page{} 上声明的 CSS 变量——CSS 变量靠 DOM 继承传递，page 外的
+ * 树继承不到。后果不是"偏透明"，而是变量整体不存在：背景透明、圆角归零、FAB 圆不见。
+ *
+ * 所以 token 同时挂在两个选择器上：
+ *   page       —— 页面及其内部组件（常规路径）
+ *   .bt-tokens —— page 之外的自定义组件根节点（custom-tab-bar 的 .dock-wrap）
+ *
+ * app.wxss 与 custom-tab-bar/index.wxss 都 @import 本文件，取值只在写这里一次。 */
+
+page,
+.bt-tokens {
+  /* 品牌与功能色（Apple systemBlue 系） */
+  --bt-color-accent: #0088ff;
+  --bt-color-accent-pressed: #0066cc;
+  --bt-color-danger: #ff383c;
+  --bt-color-success: #34c759;
+  --bt-color-warning: #ff8d28;
+
+  /* 品牌色的柔光阶梯：图标胶囊底、选中态浅底、tag 底色 */
+  --bt-color-accent-soft: rgba(0, 136, 255, 0.08);
+  --bt-color-accent-soft-2: rgba(0, 136, 255, 0.14);
+  --bt-color-success-soft: rgba(52, 199, 89, 0.1);
+  --bt-color-danger-soft: rgba(255, 56, 60, 0.1);
+  --bt-color-warning-soft: rgba(255, 141, 40, 0.12);
+
+  /* 中性色：文字四档 */
+  --bt-color-label: #111827;
+  --bt-color-label-secondary: #6b7280;
+  --bt-color-label-tertiary: #9ca3af;
+  --bt-color-label-quaternary: #c7cad1;
+
+  /* 中性色：背景。bg = 页面底（极浅冷灰），elevated = 卡片纯白，sunken = 卡内凹陷块 */
+  --bt-color-bg: #f5f6f8;
+  --bt-color-bg-elevated: #ffffff;
+  --bt-color-bg-sunken: #f7f8fa;
+  --bt-color-bg-input: #f2f3f5;
+  --bt-color-separator: rgba(17, 24, 39, 0.06);
+  --bt-color-gray-1: #8e8e93;
+  --bt-color-gray-2: #aeaeb2;
+  --bt-color-gray-3: #c7c7cc;
+  --bt-color-gray-4: #d1d1d6;
+  --bt-color-gray-5: #e5e5ea;
+  --bt-color-gray-6: #f2f2f7;
+
+  /* 阴影：极轻漫射，两层叠加（贴地 + 扩散）。卡片靠它浮起来，不靠边框 */
+  --bt-shadow-card: 0 2rpx 6rpx rgba(17, 24, 39, 0.03), 0 10rpx 28rpx rgba(17, 24, 39, 0.05);
+  --bt-shadow-raised: 0 4rpx 12rpx rgba(17, 24, 39, 0.05), 0 16rpx 40rpx rgba(17, 24, 39, 0.08);
+  --bt-shadow-dock: 0 -2rpx 8rpx rgba(17, 24, 39, 0.02), 0 12rpx 40rpx rgba(17, 24, 39, 0.1);
+  --bt-shadow-accent: 0 6rpx 18rpx rgba(0, 136, 255, 0.28);
+
+  /* 圆角阶梯：卡片 32、内层 20、胶囊 999 */
+  --bt-radius-card: 32rpx;
+  --bt-radius-inner: 20rpx;
+  --bt-radius-pill: 999rpx;
+
+  /* 动效 token（design.md §5.4）：所有宽/高/位移的变化都从这里取时长与缓动。
+     页面里不写魔法数字；ease-out 快起步慢收尾，接近 iOS 的观感。 */
+  --bt-dur-fast: 0.16s;
+  --bt-dur: 0.24s;
+  --bt-dur-slow: 0.36s;
+  /* 数值填充（亮度条 / 进度条）：拖动要跟手，所以比 bt-dur-fast 更短 */
+  --bt-dur-fill: 0.06s;
+  --bt-ease-out: cubic-bezier(0.22, 0.61, 0.36, 1);
+  --bt-ease-in-out: cubic-bezier(0.4, 0, 0.2, 1);
+  --bt-ease-pop: cubic-bezier(0.34, 1.24, 0.64, 1);
+
+  /* 舞台柔光：设备图背后的光晕 */
+  --bt-stage-glow: radial-gradient(
+    90% 70% at 50% 34%,
+    rgba(0, 136, 255, 0.13) 0%,
+    rgba(0, 136, 255, 0.05) 38%,
+    rgba(245, 246, 248, 0) 72%
+  );
+
+  /* 材质：毛玻璃（功能层，Dock / 浮层提示） */
+  --bt-glass-bg: rgba(255, 255, 255, 0.78);
+  --bt-glass-blur: blur(24px);
+  --bt-glass-border: rgba(255, 255, 255, 0.6);
+  --bt-glass-fallback: rgba(255, 255, 255, 0.96);
+  /* Dock 专用玻璃：常驻底部悬浮层，内容直接从下面滚过，
+     比提示条厚一档，否则图标与文案压在图/卡上会读不清 */
+  --bt-glass-dock-bg: rgba(255, 255, 255, 0.86);
+  --bt-glass-dock-fallback: rgba(255, 255, 255, 0.98);
+}
+
+/* 深色 token 覆盖（design.md §3；本轮只验收浅色） */
+@media (prefers-color-scheme: dark) {
+  page,
+  .bt-tokens {
+    --bt-color-accent: #0a84ff;
+    --bt-color-accent-pressed: #3395ff;
+    --bt-color-danger: #ff4245;
+    --bt-color-success: #30d158;
+    --bt-color-warning: #ff9230;
+
+    --bt-color-accent-soft: rgba(10, 132, 255, 0.16);
+    --bt-color-accent-soft-2: rgba(10, 132, 255, 0.24);
+    --bt-color-success-soft: rgba(48, 209, 88, 0.16);
+    --bt-color-danger-soft: rgba(255, 66, 69, 0.16);
+    --bt-color-warning-soft: rgba(255, 146, 48, 0.18);
+
+    --bt-color-label: #ffffff;
+    --bt-color-label-secondary: rgba(235, 235, 245, 0.62);
+    --bt-color-label-tertiary: rgba(235, 235, 245, 0.34);
+    --bt-color-label-quaternary: rgba(235, 235, 245, 0.2);
+
+    --bt-color-bg: #0b0b0d;
+    --bt-color-bg-elevated: #191a1d;
+    --bt-color-bg-sunken: #131416;
+    --bt-color-bg-input: #232427;
+    --bt-color-separator: rgba(255, 255, 255, 0.08);
+    --bt-color-gray-1: #8e8e93;
+    --bt-color-gray-2: #636366;
+    --bt-color-gray-3: #48484a;
+    --bt-color-gray-4: #3a3a3c;
+    --bt-color-gray-5: #2c2c2e;
+    --bt-color-gray-6: #1c1c1e;
+
+    --bt-shadow-card: 0 2rpx 6rpx rgba(0, 0, 0, 0.3), 0 10rpx 28rpx rgba(0, 0, 0, 0.34);
+    --bt-shadow-raised: 0 4rpx 12rpx rgba(0, 0, 0, 0.36), 0 16rpx 40rpx rgba(0, 0, 0, 0.42);
+    --bt-shadow-dock: 0 -2rpx 8rpx rgba(0, 0, 0, 0.2), 0 12rpx 40rpx rgba(0, 0, 0, 0.5);
+    --bt-shadow-accent: 0 6rpx 18rpx rgba(10, 132, 255, 0.36);
+
+    --bt-stage-glow: radial-gradient(
+      90% 70% at 50% 34%,
+      rgba(10, 132, 255, 0.2) 0%,
+      rgba(10, 132, 255, 0.07) 38%,
+      rgba(11, 11, 13, 0) 72%
+    );
+
+    --bt-glass-bg: rgba(25, 26, 29, 0.8);
+    --bt-glass-border: rgba(255, 255, 255, 0.1);
+    --bt-glass-fallback: rgba(25, 26, 29, 0.97);
+    --bt-glass-dock-bg: rgba(25, 26, 29, 0.88);
+    --bt-glass-dock-fallback: rgba(25, 26, 29, 0.98);
+  }
+}

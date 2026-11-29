@@ -1,14 +1,11 @@
-// chartHelpers 纯函数层测试：渐变 / 时间轴 / 错误聚合 / 历史与采样器。
+// chartHelpers 纯函数层测试：渐变 / 效果配色 / 错误聚合 / RSSI 采样。
 
 'use strict'
 
 const {
   effectColor,
   layerGradientCss,
-  buildTimeline,
   aggregateErrorLog,
-  loadBrightnessHistory,
-  pushBrightnessHistory,
   createRssiSampler,
   RAINBOW_STOPS,
 } = require('../utils/chartHelpers')
@@ -41,31 +38,6 @@ describe('layerGradientCss', () => {
   })
 })
 
-describe('buildTimeline', () => {
-  test('段宽按 duration 比例、x 累计、总宽=1', () => {
-    const steps = [
-      { name: 'A', duration: 5, transition: 0, layers: [{ effect: EFF.SOLID }] },
-      { name: 'B', duration: 15, transition: 1, layers: [{ effect: EFF.BREATH }, { effect: EFF.BLINK }] },
-    ]
-    const tl = buildTimeline(steps)
-    expect(tl).toHaveLength(2)
-    expect(tl[0].x).toBe(0)
-    expect(tl[0].w).toBeCloseTo(0.25, 5)
-    expect(tl[1].x).toBeCloseTo(0.25, 5)
-    expect(tl[1].w).toBeCloseTo(0.75, 5)
-    // 第二段有过渡 → transW > 0
-    expect(tl[1].transW).toBeGreaterThan(0)
-    // 图层子段均分段宽
-    expect(tl[1].layers).toHaveLength(2)
-    expect(tl[1].layers[0].w).toBeCloseTo(tl[1].w / 2, 5)
-  })
-
-  test('空数组返回空', () => {
-    expect(buildTimeline([])).toEqual([])
-    expect(buildTimeline(null)).toEqual([])
-  })
-})
-
 describe('aggregateErrorLog', () => {
   test('按天聚合，越界丢弃', () => {
     const now = Date.now()
@@ -86,41 +58,6 @@ describe('aggregateErrorLog', () => {
     expect(total).toBe(3)
     // label 形如 M/D
     expect(buckets[6].label).toMatch(/^\d{1,2}\/\d{1,2}$/)
-  })
-})
-
-describe('brightness history', () => {
-  function memStorage() {
-    const m = new Map()
-    return {
-      get: (k) => m.get(k) || null,
-      set: (k, v) => m.set(k, v),
-      map: m,
-    }
-  }
-
-  test('push 追加、近时戳去重、超上限裁剪', () => {
-    const s = memStorage()
-    const key = 'h'
-    pushBrightnessHistory(s.get, s.set, key, 100, 1000)
-    pushBrightnessHistory(s.get, s.set, key, 200, 2500) // 间隔 1500ms → 新点
-    pushBrightnessHistory(s.get, s.set, key, 255, 2600) // 100ms 内 → 覆盖上一点
-    const hist = loadBrightnessHistory(s.get, key)
-    expect(hist).toHaveLength(2)
-    expect(hist[0].v).toBe(100)
-    expect(hist[1].v).toBe(255)
-    // 越界钳制
-    pushBrightnessHistory(s.get, s.set, key, 999, 2000)
-    expect(loadBrightnessHistory(s.get, key).pop().v).toBe(255)
-    pushBrightnessHistory(s.get, s.set, key, -5, 3000)
-    expect(loadBrightnessHistory(s.get, key).pop().v).toBe(0)
-  })
-
-  test('损坏 JSON 返回空', () => {
-    const s = memStorage()
-    s.set('bad', '{oops')
-    expect(loadBrightnessHistory(s.get, 'bad')).toEqual([])
-    expect(loadBrightnessHistory(s.get, 'missing')).toEqual([])
   })
 })
 

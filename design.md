@@ -12,7 +12,7 @@
 2. **层级三层**：页面底 `bg` → 卡片 `bg-elevated` → 卡内凹陷块 `bg-sunken`。任何"再套一层"的容器都在下一档底色上，不叠边框。
 3. **同心圆角**：卡片 32rpx / 卡内块 20rpx / 胶囊 999rpx。嵌套时内层半径 = 外层半径 − 内边距，视觉上"嵌入"而非"摆放"。
 4. **图标胶囊**：快捷入口与设置行一律「浅 tint 底圆形 + 线性图标」，激活态为「实心品牌色 + 白图标」。图标用纯 CSS 几何绘制，不用图标字体/图片（避免包体与 Android 缺字）。
-5. **克制动效**：过渡一律 `0.25s ease-out`；按压 `scale(0.975) + opacity 0.85`。禁止滚动驱动动画、弹簧物理、`@keyframes`（分段条入场 fade 是唯一例外）。
+5. **克制动效**：过渡一律 `0.25s ease-out`；按压 `scale(0.975) + opacity 0.85`。禁止滚动驱动动画、弹簧物理、`@keyframes`（时间轴新段入场 fade 是唯一例外）。
 6. **零硬编码颜色**：颜色一律走语义 token（第 3 节）。页面 wxss 不写 hex；wxml 内联属性（switch/slider 的 `color`）与 `app.json` 配色从 token 同源取值。
 7. **渐进增强**：毛玻璃只用于功能层（悬浮 Dock、浮层提示）。`backdrop-filter` 不生效时走的降级纯色是一等公民，不是妥协。
 
@@ -30,13 +30,15 @@
 
 ### 2.1 悬浮 Dock 的页面配合
 
-带 Dock 的 Tab 页根部必须加 `.page--dock`（`padding-bottom: 220rpx`），否则内容会被 Dock 与 FAB 压住。非 Tab 页（device-list / pin-detail）不加 `.page--dock`，按各自底部留白（pin-detail 自身 `padding-bottom: 220rpx`）。
+带 Dock 的 Tab 页根部必须加 `.page--dock`（`padding-bottom: 180rpx`），否则内容会被 Dock 压住。非 Tab 页（device-list / pin-detail）不加 `.page--dock`，按各自底部留白。Dock 本身为 400rpx 宽胶囊、距底 20rpx、高 112rpx。
 
 ---
 
 ## 3. 色彩 token（浅/深双表）
 
-命名规则：语义名（`--bt-color-*`），禁止 `--bt-color-white/blue` 这类表象名。定义于 `app.wxss` 的 `page` 选择器与 `@media (prefers-color-scheme: dark)`。
+命名规则：语义名（`--bt-color-*`），禁止 `--bt-color-white/blue` 这类表象名。定义于 `styles/tokens.wxss`，选择器为 `page, .bt-tokens`，深色覆盖在 `@media (prefers-color-scheme: dark)`。
+
+> **为什么是两个选择器**：`custom-tab-bar` 渲染在 `page` 元素之外，CSS 变量靠 DOM 继承传递，只写 `page` 的话 Dock 拿不到任何 token（背景透明、圆角归零、FAB 不可见）。`.bt-tokens` 是给 page 外组件根节点用的接收器。两处样式表都 `@import "./styles/tokens.wxss"`，取值只写一份。
 
 ### 3.1 品牌与功能色
 
@@ -87,10 +89,12 @@
 | `--bt-shadow-accent` | `0 6rpx 18rpx rgba(0,136,255,.28)` | 主按钮、FAB、开关图标（品牌色投影） |
 | `--bt-stage-glow` | `radial-gradient(90% 70% at 50% 34%, rgba(0,136,255,.13), rgba(0,136,255,.05) 38%, transparent 72%)` | 舞台品牌色柔光 |
 | `--bt-stage-floor` | `radial-gradient(60% 12% at 50% 78%, rgba(17,24,39,.1), transparent)` | 舞台地面投影 |
-| `--bt-glass-bg` | `rgba(255,255,255,0.78)` | 功能层玻璃底（Dock、提示条） |
+| `--bt-glass-bg` | `rgba(255,255,255,0.78)` | 功能层玻璃底（提示条） |
 | `--bt-glass-blur` | `blur(24px)` | backdrop-filter 半径 |
 | `--bt-glass-border` | `rgba(255,255,255,0.6)` | 玻璃层高光描边 |
 | `--bt-glass-fallback` | `rgba(255,255,255,0.96)` | **降级态**（不支持 backdrop-filter） |
+| `--bt-glass-dock-bg` | `rgba(255,255,255,0.86)` | Dock 专用玻璃底（比提示条厚一档：常驻悬浮层，内容从下面滚过） |
+| `--bt-glass-dock-fallback` | `rgba(255,255,255,0.98)` | Dock 降级态（无 backdrop-filter） |
 
 > 深色表的阴影（`--bt-shadow-*`）统一换为 `rgba(0,0,0,…)` 系列；令牌名不变，页面无需分支。
 
@@ -98,7 +102,7 @@
 
 | token | 值 | 用途 |
 |---|---|---|
-| `--bt-radius-card` | `32rpx` | 卡片、舞台、分段条容器、弹层 |
+| `--bt-radius-card` | `32rpx` | 卡片、舞台、时间轴段卡、弹层 |
 | `--bt-radius-inner` | `20rpx` | 卡内块（媒体区、输入框、色块、次级按钮） |
 | `--bt-radius-pill` | `999rpx` | 按钮、胶囊、药丸容器、Dock |
 
@@ -153,14 +157,14 @@
 | `.bt-ico` + `--list/--cloud/--chip/--doc/--trash/--refresh/--info/--chat/--bulb` | 36rpx（bulb 72rpx）纯 CSS 几何图标，`currentColor` | 所有线性图标 |
 | `.bt-chip` / `--on` + `.bt-chip__dot` | 胶囊 22rpx；on 态 success-soft 底 + 绿点 | 连接状态、轻量标签 |
 | `.bt-segmented` / `__item` / `__item--on` | 药丸容器内嵌白底选中块 | 分段切换 |
-| `.bt-glass` | `--bt-glass-*` + `@supports` 降级 | 功能层玻璃（Dock、提示条） |
+| `.bt-glass` | `--bt-glass-*` + `@supports` 降级 | 功能层玻璃（提示条）。**自定义组件内使用必须开 `addGlobalClass`**，否则进不来 |
 | `.bt-btn` | 88rpx 高胶囊 | 按钮基类 |
 | `.bt-btn--primary` | accent 底 + 白字 + `--shadow-accent` | 主操作 |
 | `.bt-btn--secondary` | 白底 + 轻阴影 | 次操作 |
 | `.bt-btn--tint` | accent-soft 底 + accent 字 | 弹窗内次要动作 |
 | `.bt-btn--danger` | danger 底 + 白字 | 破坏性操作 |
 | `.bt-pressable` | `:active` scale(.975) + opacity .85 | 所有可点元素 |
-| `.page` / `.page--dock` | 750rpx 钳制 / 底部 220rpx 留白 | 页面容器 |
+| `.page` / `.page--dock` | 750rpx 钳制 / 底部 180rpx 留白 | 页面容器 |
 
 **图标规则**：只增 `--bt-ico--*` 变体，不引入图片或图标字体。形状用伪元素 + `border` / `background: currentColor` 拼，尺寸与 `.bt-icon-pill` 同心（36rpx 画框）。新增时检查 `currentColor` 继承，确保换 tint 时自动变色。
 
@@ -170,12 +174,20 @@
 
 ### 6.1 舞台范式：`home`（设备 Tab）
 
-1. **舞台卡**（`.stage`）：40rpx 圆角白卡，内部 `--bt-stage-glow` 品牌色柔光 + 顶部渐变收向页面底色。
-   - 左上：设备名（46rpx/700）+「切换 ›」小字；右上：连接状态 `.bt-chip` + 固件版本小字。
-   - 中部：480rpx 高图片区，`aspectFit` 居中悬浮；底部 `.stage__floor` 椭圆投影让设备"站"在台上。无图时显示 CSS 灯泡 + 「长按此处添加设备图」。
+1. **整幅设备图**（`.hero`）：**不套卡片**，图片铺满屏宽（高 60vh，720–1000rpx 收口），`aspectFill` 居中裁切。
+   - 顶部压图浮层：设备名（46rpx/700，白字 + 轻投影）+「切换 ›」；右侧连接状态胶囊（白玻璃底）+ 固件版本小字。
+   - 底部控制层（`.hero__controls`）：**不套容器**（无卡片、无毛玻璃底板），控件直接压在图的下缘；靠自带的 `text-shadow` / `box-shadow` 保证可读。
+     - 左（贴左下角）**亮度竖条**（`.hero__bar`，Apple 音量条形态）：
+       - 收起 = 96rpx 方块（白玻璃 + 28rpx 圆角），内部从底部向上填充、**按亮度比例显示**（缩着也看得出亮度），底部嵌 22rpx 数值。
+       - 点一下 → `--open`：宽度 76rpx / 高度 420rpx 的竖长条，`position: fixed` + `top/left: 50%` + `translate(-50%,-50%)` 居中到屏幕中部（用 fixed 是为了不被 `.hero` 的 `overflow: hidden` 裁掉）。宽高都是明确 rpx，百分比高度无法插值，过渡动画必须是长度到长度。
+       - 展开态可直接**上下滑动**调节：位移 / 420rpx 直接映射 0-255（量程与看到的条长一致，所以跟手），拖动中实时下发、松手落盘。
+       - 点**其他任意位置** → 遮罩 `.brightness-mask`（fixed，z 35）接管收起；竖条 `z-index: 40` 在遮罩之上，所以点竖条仍是拖动、不会误收起。收起不重置亮度。
+       - 收起态**不能**滑动（方块只是入口；滑动属于页面滚动）。竖条外套 `.hero__bar-slot` 固定方块尺寸占位，展开时竖条离场后右侧开关不会塌过来。
+     - 右圆形电源按钮（关=accent / 开=danger）+ 「关机/开机」文案。
+     - 拖动中的越界钳制不能用 `clampBrightness`（它把越界当损坏数据回退 255），页面内用饱和钳制。
+   - 无图时 `.hero--empty`：`--bt-stage-glow` 品牌色柔光打底 + CSS 灯泡 + 「长按此处添加设备图」。
    - 长按舞台 → 编辑设备名/图片弹窗。
-2. **控制卡**（`.control-card`）：左侧「亮度」+ `bt-type-metric` 大数字 + `/255` 小单位；右侧圆形电源按钮（关=accent / 开=danger）+ 文案。下方亮度滑块，历史 sparkline 绝对定位叠在滑块上方（canvas 配色走 accent）。
-3. **引脚区**：`.bt-section-title` + 2 列卡片网格。卡内方形媒体区（`bg-sunken` 底、22rpx 圆角）+ 卡内底部名称/灯组数（不再压黑色渐变条）。
+2. **引脚区**：`.bt-section-title` + 2 列卡片网格。卡内方形媒体区（`bg-sunken` 底、22rpx 圆角）+ 卡内底部名称/灯组数（不再压黑色渐变条）。
    - 未配置引脚：透明底 + 虚线边框 + 大数字占位。
    - 设备关机：整卡 `opacity .45 + grayscale(1)` 且不可点（ADR-0032）。
 
@@ -183,7 +195,12 @@
 
 - 单列白卡列表，无舞台柔光。
 - **device-list**：方形媒体区 + 卡内信息行（名称 / 设备 ID / 解绑弱化红胶囊）。浮层只留「使用中」accent 胶囊与在线/离线白底半透明胶囊。
-- **pin-detail**：顶部信息卡（图 + 名称 + 引脚号/开关 + 药丸灯组选择与「配置」）→ 阶段分段条（白卡容器，段间 1rpx 极淡分隔，激活段 accent-soft）→ 时间轴甘特（白卡 + 内凹轨道）→ 阶段详情气泡卡（三角箭头指向当前段）→ 图层双槽卡（`bg-sunken` 底 + 20rpx 圆角，空槽虚线 accent-soft）。
+- **pin-detail**：顶部信息卡（图 + 名称 + 引脚号/开关 + 药丸灯组选择与「配置」）→ 阶段标题行（标题 + 总时长 + 圆形「＋」）→ **竖向时间轴**：左列细轴（每段起始秒 + **时长圆点**（环内为秒数，环色取该段首个灯效主题色）+ 竖向连线），右侧每段一张白卡；卡头为序号胶囊 + 名称输入 + ↑↓ 排序 + 删除。
+  - **阶段时长只在左轴圆点上改**：点圆点在卡片下方展开时长刻度轴；卡片内不再有时长滑块。
+  - **图层纵向一列**（`bg-sunken` 底 + 20rpx 圆角，空槽虚线 accent-soft）。卡头是「图层 N · 角色」+ 灯效名（原生 `picker` 换灯效）+ 删除；下面一排参数圆环。
+  - **参数圆环**：每个可调参数一枚 64rpx 细边环（2rpx 环宽，`conic-gradient` 画进度，内层 2rpx 内缩挖空），环内居中放该参数的极简线条图标（28rpx 画框，纯 CSS 伪元素 + `currentColor`，见 `app.wxss` 的 `bt-ico` 同风格），环下两行小字（名称 / 值）。环长 = 值占量程比例。rgb 参数改实心色盘圆点（点开颜色弹层），不放图标。
+  - **刻度轴**：点任意圆环在该卡片下方展开（同一时刻只开一个，再点收起）。轨道是 2rpx 细线 + 刻度点 + 白色细边手柄，横向拖动按「格」量化改值；拖动中圆环进度实时跟随，松手才落盘下发。枚举参数按档位分格，刻度文字换成选项名。
+  - 列表顺序即播放顺序，所有阶段同屏展开，无选中态。过渡/循环两项目前**无 UI 入口**（数据模型与协议字段保留，老配置原样透传）。
 - 弹层统一：40rpx 圆角、`--bt-shadow-raised`、遮罩 `rgba(17,24,39,.4)`、右上圆形灰底关闭钮。
 
 ### 6.3 设置页范式：`profile`（我的 Tab）
@@ -197,21 +214,21 @@
 
 **不引入第三方图表库**（包体 + 风格统一），图表一律"纯函数算数据 + 原生渲染"两步：
 
-- 数据层：`utils/chartHelpers.js`（无 wx/BLE 依赖，Jest 覆盖）。含 `layerGradientCss`、`buildTimeline`、`aggregateErrorLog`、`pushBrightnessHistory`/`loadBrightnessHistory`、`createRssiSampler`。
-- 灯效可视化数据层：`utils/effectPreview.js`（纯函数）——`effectPixel`/`renderStrip` 逐灯珠渲染（规则镜像固件 `effects.cpp`，时间单位 10ms tick），`stripPoints`/`projectPoints` 做长条排布与透视投影。
+- 数据层：`utils/chartHelpers.js`（无 wx/BLE 依赖，Jest 覆盖）。含 `layerGradientCss`、`effectColor`、`aggregateErrorLog`、`pushBrightnessHistory`/`loadBrightnessHistory`、`createRssiSampler`。
 - 渲染分三档：
   - **纯 CSS**（优先）：柱状图、渐变色带、进度区间。零成本、可深色、无 DPR 问题。
   - **canvas 2d**：`<canvas type="2d">` + `createSelectorQuery().fields({node:true,size:true})`，必须按 `pixelRatio` 缩放（否则真机模糊）。
   - **不用 canvas**：简单分段用 view + 百分比定位。
 - 配色：图表数据色取灯效主题色 `EFFECT_COLORS`；网格/轴标签用 `label-*` / `separator`；主数据色用 `accent`。canvas 内无法读 CSS 变量，须写与 token 同源的 rgba 字面量（**这是唯一允许写 hex/rgba 的地方，且必须注释同源**）。
-- 尺寸：迷你图 48–120rpx，3D 灯效预览 220rpx（宽扁长条）；轴标签 20–22rpx tertiary；空数据不画图（不留空壳容器）。
+- 尺寸：迷你图 48–120rpx；参数圆环 64rpx；刻度轴轨道触摸区 88rpx（视觉细线在垂直中线）；轴标签 20–22rpx tertiary；空数据不画图（不留空壳容器）。
 
 | 页面 | 图表 | 类型 | 数据源 |
 |---|---|---|---|
-| pin-detail | 阶段时间轴（泳道甘特，含图层子条 + 过渡斜纹） | CSS 定位 | `buildTimeline(steps)` |
-| pin-detail | 3D 灯效预览（图层弹窗内，可拖动旋转） | canvas 2d | `renderStageStrip` + `stripPoints` + `projectPoints` |
+| pin-detail | 竖向时间轴左轴（起始秒 + 时长圆点 + 连线） | CSS | 页面 `_refreshStepAxis()`（`effectColor`） |
+| pin-detail | 参数圆环进度（环长 = 值占量程比例） | CSS conic-gradient | 字段 `ring`（`ringPercent`） |
+| pin-detail | 刻度轴（刻度点 + 已选区间 + 手柄） | CSS 定位 | `buildGaugeTicks` / `gaugeRatioOf` |
 | pin-detail | 图层卡渐变色带 | CSS gradient | `layerGradientCss(effect, fields)` |
-| home | 亮度历史 sparkline（叠在亮度条上方） | canvas 2d | `brightness_hist_<deviceId>` Storage |
+| home | 亮度竖条（方块↔长条，纯 CSS 高度过渡，无 canvas） | CSS | `brightness` / `brightnessPercent` / `brightnessExpanded` |
 | profile | 近 7 天错误分布柱状图（日志弹层内） | CSS 柱 | `aggregateErrorLog(error_log, 7)` |
 | device-list | 扫描结果 RSSI 柱（行内细柱） | CSS 柱 | `createRssiSampler` 会话内采样 |
 
@@ -224,7 +241,8 @@
 | 通用过渡（颜色/背景/圆角/位移） | `transition: 0.25s ease-out`（写具体属性，不裸 `all`） |
 | 按压反馈 | `scale(0.975)` + `opacity 0.85`，0.25s |
 | 弹层出现 | 无入场动画（瞬时显示）；只对内部数值做过渡（进度条 width 0.2s） |
-| 分段条新增段 | 唯一 `@keyframes`：`stage-seg-in` fade 0.22s |
+| 时间轴新增段 | 唯一 `@keyframes`：`tl-card-in` fade 0.22s |
+| 圆环展开/收起 | 只描边高亮（`box-shadow` 2rpx accent-soft-2）+ 图标转品牌色，0.25s——**不放大、不染内圈**（进度弧配染盘会被读成扇形） |
 | 触感 | 仅关键操作（保存成功、连接成功、删除设备）：`wx.vibrateShort({ type: 'light' })` |
 | 禁止 | 滚动驱动动画、视差、弹簧物理、>0.4s 过渡 |
 
@@ -234,8 +252,8 @@
 
 自动化（Jest 376 项）只覆盖逻辑层；以下必须真机：
 
-1. **悬浮 Dock**：自定义 tabBar 在两个 Tab 间切换时选中态同步、不闪；FAB 点击进设备列表；`env(safe-area-inset-bottom)` 在全面屏/刘海屏正确留白。
-2. **Dock 遮挡**：home / profile 底部内容可完整滚出，不被 Dock 与 FAB 压住（`.page--dock` 生效）。
+1. **悬浮 Dock**：自定义 tabBar 在两个 Tab 间切换时选中态同步、不闪；`env(safe-area-inset-bottom)` 在全面屏/刘海屏正确留白。
+2. **Dock 遮挡**：home / profile 底部内容可完整滚出，不被 Dock 压住（`.page--dock` 生效）。
 3. **毛玻璃降级**：iOS（backdrop-filter 生效）与 Android（大概率降级）各看一次 Dock 与模拟模式条，确认两种底色都可读。
 4. **舞台柔光**：iOS 与 Android 的 radial-gradient 渲染是否一致；无设备图时灯泡占位与「长按此处」提示是否清晰。
 5. **深色模式**：系统切深色，逐页确认卡片浮起（阴影为黑系）、图标胶囊 tint 可见、canvas 图表可读。
@@ -250,7 +268,8 @@
 
 **2026-11 主题重构已交付**：
 - token 全量重写（`app.wxss`）：新增柔光阶梯、阴影层、圆角/舞台渐变 token；底色从 iOS grouped `#F2F2F7` 换成 `#F5F6F8`，卡片由"无阴影"改为"极轻漫射阴影"。
-- 自定义悬浮 Dock（`custom-tab-bar/`）：毛玻璃胶囊 + 中央 FAB；`app.json` 转 `"custom": true`；home/profile onShow 同步 `selected`。
+- 自定义悬浮 Dock（`custom-tab-bar/`）：毛玻璃胶囊；`app.json` 转 `"custom": true`；home/profile onShow 同步 `selected`。
+  **2026-11-29：中央 FAB（新增设备）已移除**——设备列表入口保留「左上设备名」与空态「添加设备」按钮两处，新手引导文案同步去掉"下方 ＋"。Dock 宽度由 560rpx 收到 400rpx（原宽度含 FAB 凹位），`.page--dock` 底部留白 220→180rpx。
 - 四页面全量视觉重构：home 改舞台范式、device-list 信息移到图下、profile 设置行改图标胶囊三段式、pin-detail 控件全面药丸化。
 - CSS 几何图标系统（`--bt-ico--*`），替换全部 Unicode/emoji 图标。
 - 回归：Jest 376 项全绿；`generate.py --check` 与 `test_repeatable.py` 通过。
@@ -259,6 +278,15 @@
 - 旧 §7.2「顶部 hero 毛玻璃信息条 + 页面级光晕」不再适用，替换为舞台范式（舞台卡内柔光 + 地面投影）。
 - 旧 §5.3「卡片无阴影」**已废止**，改为极轻漫射阴影（第 3.4 节）。
 - 旧「原生 tabBar」**已废止**，改为自定义悬浮 Dock。
+- **Dock 材质回归（2026-11-28/29）**：Dock 表现得"太透明"，真因不是 alpha 太低，而是 **token 根本没到 Dock 上**。`custom-tab-bar` 渲染在 `page` 元素**之外**，而所有 `--bt-*` 都声明在 `app.wxss` 的 `page{}` 上；CSS 变量靠 DOM 继承传递，page 外的树继承不到。于是 `background-color` / `border-radius` / FAB 的 `background-color` 全部解析失败：Dock 透明、圆角归零、**中央 FAB 自项目之初就没显示过**（它靠 `var(--bt-color-accent)` 上色）。
+  修复：
+  1. token 抽到 `styles/tokens.wxss`，同时挂在 `page, .bt-tokens` 上；`app.wxss` 与 `custom-tab-bar/index.wxss` 都 `@import` 它，取值只写一处。
+  2. `custom-tab-bar` 根节点加 `.bt-tokens` 类接收变量；组件自带 `bt-sheet-up` 关键帧（外部 `@keyframes` 同样不参与组件样式）。
+  3. 组件开 `options: { addGlobalClass: true }`（`.bt-pressable` 等全局工具类需要）。
+  4. Dock 玻璃用专用档 `--bt-glass-dock-bg`（0.86，比提示条的 0.78 厚）+ 无 `backdrop-filter` 时的 `--bt-glass-dock-fallback`。
+  约束由 `tests/tab-bar-styles.test.js` 守住（含"组件内不得自行定义 token"）。
+- **判别方法**：给组件内某属性写死字面量（如 `#ff0000`）能显示、换回 `var(--bt-*)` 就消失，即为变量不可达，而非透明度问题。
+- **组件内用全局类的前提**：`app.wxss` 的工具类在自定义组件里默认无效。凡组件 wxml 引用了 `.bt-*` 工具类，必须在 `Component({ options: { addGlobalClass: true } })` 里开开关（当前 `custom-tab-bar` 需要）。`sim-banner` 虽然 wxml 也写了 `.bt-glass`，但其自身 wxss 已自带玻璃底与模糊、且刻意不要全局那条高光描边，故保持 `isolated`。
 
 **后续事项（不在本轮）**：
 1. **深色模式逐页精调** + 主题切换入口（profile 页开关，`wx.setStorage` 持久化）。

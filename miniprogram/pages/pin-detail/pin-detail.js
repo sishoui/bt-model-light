@@ -1,7 +1,11 @@
 // 引脚配置详情页（ADR-0027 / #27 / T7）。
 //
-// 结构：顶部（图片/名称/开关）+ 灯组 Tab（长按弹配置窗改名称/灯珠范围）
-// + 步骤/图层编辑器 + 灯效下拉 + 参数表单联动（同页）。修改即推送：任何有效改动落盘 Storage 后
+// 结构：顶部（图片/名称/开关）+ 灯组选择（药丸 picker，右侧「配置」改名称/灯珠范围）
+// + 竖向时间轴（左轴圆点管时长，右侧每段一张卡片）。阶段卡片里图层纵向排列，
+// 每个可调数字参数是一个细边圆环控件：环长与环下数值都按量程显示成 1-100%，
+// 点一下在该图层卡片内展开一行数字轴，拖动实时改值（环同步走），松手才下发；
+// 枚举参数不占圆环，直接给一排选项卡，点一下即换档。
+// 列表顺序即播放顺序，段内 ↑↓ 调整先后。修改即推送：任何有效改动落盘 Storage 后
 // 经 autoSync 防抖下发固件（WRITE_CONFIG + APPLY），无保存按钮。
 // 引脚固定 8 个（硬件不可增删），本页无删除引脚入口。
 //
@@ -16,7 +20,6 @@ const { getRecentColors, pushRecentColor, rgbToHex, hexToRgb, hsvToRgb, rgbToHsv
 const { EFF, EFFECT_PARAMS, LIMITS } = require('../../utils/protocol_gen')
 const autoSync = require('../../utils/autoSync')
 const charts = require('../../utils/chartHelpers')
-const effectPreview = require('../../utils/effectPreview')
 
 // ---- 静态选项（下拉 range / 文案） -------------------------------------------
 
@@ -32,35 +35,64 @@ const EFFECT_LABELS = {
   [EFF.RHYTHM]: '律动跳变',
 }
 
+// 效果 id → 磁贴图标类名（纯 CSS 画的方形图标，见 pin-detail.wxss）。
+// 灯效选择从原生 picker 换成磁贴面板：图标比文字更快辨认，也容得下 8 种。
+const EFFECT_ICONS = {
+  [EFF.SOLID]: 'solid',
+  [EFF.BREATH]: 'breath',
+  [EFF.BLINK]: 'blink',
+  [EFF.MARQUEE]: 'marquee',
+  [EFF.RAINBOW]: 'rainbow',
+  [EFF.METEOR]: 'meteor',
+  [EFF.DUAL_GRADIENT]: 'dual',
+  [EFF.RHYTHM]: 'rhythm',
+}
+
 // picker 选项：索引即 EFF id 顺序（1..8）。
 const EFFECT_OPTIONS = Object.keys(EFF)
   .map((k) => EFF[k])
   .sort((a, b) => a - b)
-  .map((id) => ({ id, label: EFFECT_LABELS[id] || `效果 ${id}` }))
-const EFFECT_NAMES = EFFECT_OPTIONS.map((o) => o.label)
+  .map((id) => ({ id, label: EFFECT_LABELS[id] || `效果 ${id}`, icon: EFFECT_ICONS[id] || 'solid' }))
 
-const TRANSITION_OPTIONS = ['无', '淡入淡出', '平滑']
-const LOOP_OPTIONS = ['单次', '循环', '往复']
-
-// 参数名 → 中文标签（表单展示）。
+// 参数名 → 中文标签（圆环下方小字）。
 const PARAM_LABELS = {
   color: '颜色',
-  color2: '第二颜色',
+  color2: '色 2',
   brightness: '亮度',
   speed: '速度',
   direction: '方向',
-  period: '周期(ms)',
+  period: '周期',
   waveform: '波形',
-  on_time: '亮时长(ms)',
-  off_time: '灭时长(ms)',
-  led_count: '灯珠数',
+  on_time: '亮时',
+  off_time: '灭时',
+  led_count: '灯珠',
   gap: '间隔',
   spread: '扩散',
   tail_length: '尾长',
   decay: '衰减',
   mode: '模式',
   pattern: '节奏',
-  step_size: '跳变步长',
+  step_size: '步长',
+}
+
+// 参数名 → 圆环内的图标类名（纯 CSS 伪元素画的极简线条图形，见 pin-detail.wxss）。
+// 颜色参数不在此列——它是实心色盘，没有环也放不了图标。
+const PARAM_ICONS = {
+  brightness: 'sun',
+  speed: 'speed',
+  direction: 'arrow',
+  period: 'clock',
+  waveform: 'wave',
+  on_time: 'lamp-on',
+  off_time: 'lamp-off',
+  led_count: 'dots',
+  gap: 'gap',
+  spread: 'spread',
+  tail_length: 'tail',
+  decay: 'decay',
+  mode: 'toggle',
+  pattern: 'rhythm',
+  step_size: 'step',
 }
 
 // effect id → schema 名复用 configCodec.effectName（单一真相源，避免重造反向表）。
@@ -78,26 +110,63 @@ function defaultParamValue(p) {
   return p.min
 }
 
-// 枚举型参数：离散取值用 picker（选项标签 → 值由 min 起算的序号）。
+// ---- 图层参数：schema ↔ 表单字段 -------------------------------------------
+
+// 枚举型参数：不占圆环，渲染成一排选项卡（选项标签 → 值由 min 起算的序号）。
 const PARAM_OPTIONS = {
   direction: ['正向', '反向'],
   waveform: ['正弦', '方波'],
   mode: ['渐变', '渐变回卷'],
 }
 
-// 连续型参数用滑块；离散/枚举用 picker；其余（小范围整数如灯珠数/间隔）留数字输入。
-const SLIDER_PARAMS = new Set([
-  'brightness', 'speed', 'period', 'on_time', 'off_time',
-  'spread', 'tail_length', 'decay', 'step_size',
-])
+// ---- 刻度轴（gauge）-----------------------------------------------------------
+// 点数值圆环 → 在该图层卡片内展开一行数字轴（横向拖动改值）。
+// 轴 = 量程 min..max 均分 steps 格，拖动位置按"格"量化，避免 u8 参数拖出小数；
+// 刻度文字与环下数值同口径（1-100%），圆环进度与轴位置都从同一个 value 派生。
+//
+// 注意：比例（0~1）必须用 clampRatio 而不是 clamp——clamp 走 clampInt，
+// 会把 0.4 取整成 0，拖动/环长全部退化成两端。
 
-// ---- 图层参数：schema ↔ 表单字段 -------------------------------------------
+function clampRatio(v) {
+  const n = Number(v)
+  if (!isFinite(n)) return 0
+  return n < 0 ? 0 : n > 1 ? 1 : n
+}
 
-// 按 effect 的 EFFECT_PARAMS schema 生成表单字段描述（供 WXML 渲染）。
+// 比例（0~1）→ 展示用百分比（1~100）。全页数字统一走这一处：
+// 环长 / 环下文字 / 数字轴刻度不会各算各的。0 显示 1%（不显示"无"）。
+function percentOfRatio(ratio) {
+  return Math.max(1, Math.min(100, 1 + Math.round(clampRatio(ratio) * 99)))
+}
+
+// 拖动位置（0~1）→ 刻度值：先落到最近的格，再换算回实际单位。
+function gaugeValueAt(ratio, min, max, steps) {
+  const n = Math.max(1, steps || 1)
+  if (n === 1) return min
+  const idx = Math.round(clampRatio(ratio) * (n - 1))
+  // 连续量的步长恒为 1（schema 里的量程都是整数）。
+  const span = max - min
+  const stride = span / (n - 1)
+  return clamp(Math.round(min + idx * stride), min, max)
+}
+
+// 刻度值 → 拖动位置（0~1）：gaugeValueAt 的逆，用于初始摆放高亮档。
+function gaugeRatioOf(value, min, max) {
+  const span = max - min
+  if (!(span > 0)) return 0
+  return clampRatio((value - min) / span)
+}
+
+// 数字轴只有一个手柄在细线上滑动，不排刻度数字：名称与当前百分比已经在同一行，
+// 再铺 5 档数字只会让人读成"第二条进度条"。
+
+// 按 effect 的 EFFECT_PARAMS schema 生成控件描述（供 WXML 渲染）。
+// 三类控件：rgb → 实心色盘（走颜色弹层）；枚举 → 选项卡；其余数值 → 细边圆环，
+// 环长与环下数值都是 1-100% 的百分比。下发固件的仍是原始值，百分比只是展示口径。
 function buildParamFields(effectId, params) {
   const spec = EFFECT_PARAMS[effectName(effectId)] || []
   const src = params || {}
-  return spec.map((p) => {
+  return spec.map((p, fi) => {
     let value
     let hex = null
     if (p.type === 'rgb') {
@@ -109,17 +178,55 @@ function buildParamFields(effectId, params) {
       value = clamp(v, p.min, p.max)
     }
     const options = p.type === 'rgb' ? null : PARAM_OPTIONS[p.name] || null
-    // 枚举 picker 的 value 是选项序号（0 起），与协议值（min 起）差一个 min 偏移。
-    const displayValue = options ? value - p.min : value
+    const isEnum = !!options
+    // 刻度轴分档：连续量按 1 递增一格。
+    const steps = p.type === 'rgb' ? 0 : p.max - p.min + 1
+    const percent = p.type === 'rgb' || isEnum ? null : percentOfRatio(gaugeRatioOf(value, p.min, p.max))
+    const optionIndex = isEnum ? clamp(value - p.min, 0, options.length - 1) : 0
+    // 展示文本：色盘无文字；枚举是选中项名；数值是百分比（与环长同源）。
+    const valueText = p.type === 'rgb' ? '' : isEnum ? options[optionIndex] : `${percent}%`
     return {
-      name: p.name, label: PARAM_LABELS[p.name] || p.name, type: p.type,
-      min: p.min, max: p.max, value, hex, options, displayValue,
-      slider: !options && p.type !== 'rgb' && SLIDER_PARAMS.has(p.name),
+      name: p.name,
+      label: PARAM_LABELS[p.name] || p.name,
+      // 在 layer.fields 里的下标：色盘弹层按它定位目标字段。
+      index: fi,
+      type: p.type,
+      min: p.min,
+      max: p.max,
+      value,
+      hex,
+      options,
+      optionIndex,
+      // 枚举选项序号（0 起），供选项卡高亮：value 是协议值，不能直接当索引。
+      displayValue: isEnum ? optionIndex : value,
+      percent,
+      // 圆环进度（1~100）：rgb / 枚举不画环，给 null 让 WXML 走别的分支。
+      ring: percent,
+      // 环内图标（极简线条图形），色盘参数没有。
+      icon: p.type === 'rgb' ? '' : PARAM_ICONS[p.name] || 'dot',
+      steps,
+      valueText,
     }
   })
 }
 
-// 表单字段 → params 对象（编码用）。
+// 把一个数值写进字段并重算派生项（百分比 / 环长 / 展示文本）。
+// 刻度轴拖动、枚举选项卡、灯效切换都汇到这里，三处口径不会漂。
+function applyNumberFieldValue(f, value) {
+  f.value = clamp(value, f.min, f.max)
+  if (f.options) {
+    f.optionIndex = clamp(f.value - f.min, 0, f.options.length - 1)
+    f.displayValue = f.optionIndex
+    f.valueText = f.options[f.optionIndex]
+    return f
+  }
+  f.percent = percentOfRatio(gaugeRatioOf(f.value, f.min, f.max))
+  f.ring = f.percent
+  f.valueText = `${f.percent}%`
+  return f
+}
+
+// 表单字段 → params 对象（编码用）：发出去的永远是协议原值，不是百分比。
 function fieldsToParams(fields) {
   const out = {}
   for (const f of fields) {
@@ -129,41 +236,27 @@ function fieldsToParams(fields) {
   return out
 }
 
-// ---- 3D 灯效预览几何 ---------------------------------------------------------
+// ---- 图层卡片摘要（纵向一列，整行宽度足够放更多参数） -----------------------
 
-// 长条灯带模型：一颗灯珠一个点，等距排在一条直线上（长条灯条）。
-const PREVIEW_STRIP = { length: 8 }
-// 相机距离（模型单位）：长条几乎正对镜头，用较长焦（距离=焦距）压住透视畸变，
-// 灯条保持"长条"观感而不是一截粗管。
-const PREVIEW_LENS = 14
-// 旋转限位：长条只需轻微倾斜就能读出立体感；转太大既会缩成一条斜线，
-// 又会因投影缩放按最坏角度算而把整个灯条压小。这两个值同时决定缩放口径
-// （projectPoints 按此范围算最坏尺寸），必须成对改。
-const PREVIEW_YAW_LIMIT = 0.45
-const PREVIEW_PITCH_LIMIT = 0.25
-// 自动摆动：在限位内轻微来回摆，比整圈自转更适合长条。
-const PREVIEW_SWAY_YAW = 0.34
+// 摘要参数：这几个是用户最常看的（灯效节奏感与亮度），纵向整行放得下。
+const SUMMARY_PARAMS = ['brightness', 'speed', 'spread', 'tail_length']
 
-// ---- 图层卡片摘要（两列卡片只读展示，详情在弹窗里编辑） ---------------------
-
-// 摘要取这两个参数：各灯效都有、最常用；半屏宽的卡片只放得下两项。
-const SUMMARY_PARAMS = ['brightness', 'speed']
-
-// 字段 → 卡片摘要：首个 rgb 字段作色块，关键参数拼一行文案。
+// 字段 → 卡片摘要：首个 rgb 字段作色块，关键参数拼一行文案（数值同口径 = 百分比）。
 function buildLayerCard(fields) {
   const color = fields.find((f) => f.type === 'rgb')
   const parts = []
   for (const name of SUMMARY_PARAMS) {
-    const f = fields.find((fd) => fd.name === name && fd.type !== 'rgb')
-    if (f) parts.push(`${f.label} ${f.value}`)
+    const f = fields.find((fd) => fd.name === name && fd.type !== 'rgb' && !fd.options)
+    if (f) parts.push(`${f.label} ${f.valueText || f.percent}`)
   }
   return { swatch: color ? color.hex : null, summary: parts.join(' · ') }
 }
 
-// 图层 VM 的卡片摘要重算（字段改动后调用）：色板摘要 + 渐变色带。
+// 图层 VM 的卡片摘要重算（字段改动后调用）：色板摘要 + 渐变色带 + 分组字段。
 // Object.assign 保留 slot/lid/role 等位置元数据（ADR-0033）。
 function refreshLayerCard(layer) {
-  const base = Object.assign({}, layer, buildLayerCard(layer.fields || []))
+  const fields = layer.fields || []
+  const base = Object.assign({}, layer, buildLayerCard(fields), splitFields(fields))
   // 渐变色带：RAINBOW/DUAL_GRADIENT/METEOR 等多色灯效在卡片底部画一条
   // CSS linear-gradient，让效果一眼可见（SOLID/BLINK 返回 null 不画）。
   base.gradientCss = charts.layerGradientCss(base.effect, base.fields || [])
@@ -184,16 +277,28 @@ const LAYER_SLOTS = [
   { slot: 1, role: '动效' },
 ]
 
+// 图层身份 = 槽位，而非"第几次创建"。必须**跨加/删/换灯效保持不变**：
+// WXML 拿它当 wx:key，一变模板就把整行拆掉重建，行内的高度/透明度过渡来不及播
+// ——这是"加/删图层看不到过渡"的根因。槽位在每阶段内唯一（0/1）；
+// 用字符串是为了不与 wx:key 的数组下标语义混淆。
+function layerLid(slot) {
+  return `layer-${slot}`
+}
+
 // 空槽占位：卡片渲染用（保留在数组里让两格位置固定），不参与下发编码。
 function emptyLayer(slot) {
   return {
-    lid: `slot-${slot}`,
+    lid: layerLid(slot),
     slot,
     role: LAYER_SLOTS[slot].role,
     empty: true,
     effect: null,
     effectName: '',
+    effectIcon: '',
+    accent: '',
     fields: [],
+    ringFields: [],
+    optionFields: [],
     swatch: null,
     summary: '',
     gradientCss: null,
@@ -204,20 +309,36 @@ function emptyLayerSlots() {
   return LAYER_SLOTS.map((s) => emptyLayer(s.slot))
 }
 
-// 图层 VM：effectName 供 WXML 直接显示（避免依赖 EFF id 连续假设的下标运算）；
-// swatch/summary 供两列卡片只读展示（详见弹窗编辑）。
+// 图层 VM：effectName/effectIcon 供 WXML 直接显示（避免依赖 EFF id 连续假设的下标运算）；
+// swatch/summary 供图层卡片只读展示。
+// fields 保持 schema 原序（编码与测试都按它走），渲染另按控件形态分成两组：
+// ringFields（圆环/色盘，四列）+ optionFields（枚举选项卡，整行）。
+function splitFields(fields) {
+  return {
+    ringFields: fields.filter((f) => !f.options),
+    optionFields: fields.filter((f) => !!f.options),
+  }
+}
+
 function makeLayer(effectId, params, lid, slot) {
   const fields = buildParamFields(effectId, params)
   const card = buildLayerCard(fields)
+  const at = slot || 0
   return Object.assign(
     {
-      lid: lid || uid(),
-      slot: slot || 0,
-      role: LAYER_SLOTS[slot || 0].role,
+      // 身份跟槽位走（见 layerLid）：换灯效、删了再建都保持一致，
+      // 否则模板会重建整行，行内过渡全部失效。
+      lid: lid || layerLid(at),
+      slot: at,
+      role: LAYER_SLOTS[at].role,
       empty: false,
       effect: effectId,
       effectName: EFFECT_LABELS[effectId] || `效果 ${effectId}`,
+      effectIcon: EFFECT_ICONS[effectId] || 'solid',
+      // 灯效主题色：磁贴图标底/描边走它（与时间轴左轴节点同源）。
+      accent: charts.effectColor(effectId),
       fields,
+      ...splitFields(fields),
       swatch: card.swatch,
       summary: card.summary,
       // 渐变色带 CSS（多色灯效用，单色返回 null）。
@@ -258,6 +379,11 @@ function defaultGroup(name) {
 // ---- 灯珠拖选几何（#31） ----------------------------------------------------
 // 长按激活阈值：ms。短触（点击）不触发拖选，避免误改配置。
 const LONG_PRESS_MS = 1000
+
+// 刻度轴展开/收起动画时长（ms）：与 pin-detail.wxss 的 .gauge--* 关键帧保持一致。
+// 收起时先把 gauge 置空、把快照放进 gaugeClosing 播完动画再摘掉节点，
+// 展开则直接挂载（高 0 → auto 用 grid-template-rows 过渡）。
+const GAUGE_ANIM_MS = 200
 
 // 坐标 → 灯珠格号：按每格真实渲染 rect 找最近中心。
 // 不用"列数均分 rect"假设（实际列数随屏宽变化，是旧版偏移的根因）。
@@ -357,33 +483,29 @@ Page({
     dragRange: null,
     inCancelZone: false,
     ledCells: [], // [{ i, state }] 渲染用（state: empty/selected/occupied/drag-*）
+    // 灯组磁贴面板（点顶部灯组药丸打开）：与灯效面板同款底部弹板。
+    groupPickerOpen: false,
     // 灯组配置弹窗（长按灯组 Tab 打开）：名称 + 灯珠范围拖选内嵌其中。
     groupConfigOpen: false,
-    // 当前选中的阶段下标（横向阶段条 + 下方详情单页）。
-    activeStepSi: 0,
-    // 气泡卡片箭头水平位置(rpx)：当前选中段中心相对 stage-inner 起点。
-    bubbleX: 0,
-    // 长按拖动排序态：dragIndex 为正在拖动的节点下标（null=未拖），dragX 为其当前位移(rpx)，
-    // hoverIndex 为当前悬停落点下标（拖动中其余节点据此实时避让）。
-    dragIndex: null,
-    dragX: 0,
-    hoverIndex: 0,
-    // 各节点相对 flex 基础位的位移(rpx)：拖动跟手 / 其余节点避让。
-    offsets: {},
-    // 各分段宽度(rpx)：按 duration 比例、带最小长度。
-    segW: [],
-    // 阶段时间轴图（泳道甘特）：steps 的归一化时间窗 + 图层子段 + 过渡区间。
-    // 由 _refreshTimeline 在 groups/activeGroup/activeStepSi 变化时重算。
-    timeline: [],
-    // 3D 灯效预览 canvas：预览灯珠数与参与合成的图层数（标题栏展示）。
-    previewLeds: effectPreview.PREVIEW_LEDS_FALLBACK,
-    previewLayerCount: 1,
-    // 新增节点的进入动画标记（该下标播放一次 scale-in 后清除）。
+    // 竖向时间轴左轴的派生数据：每段起始时刻(s) / 节点环色 / 是否两格都空。
+    stepAxis: [],
+    // 当前灯组总时长(s)：阶段标题右侧展示。
+    stepsTotal: 0,
+    // 新增阶段的进入动画标记（该下标播放一次淡入后清除）。
     enterIndex: -1,
-    // 图层配置弹窗：卡片只读展示，点开弹窗改灯效/参数。target 为定位（si/li）。
-    layerEditorOpen: false,
-    layerEditorSi: 0,
-    layerEditorLi: 0,
+    // 展开中的刻度轴：{ si, li, kind, name, label, min, max, steps,
+    //   value, readout, ratio }。kind = 'duration' | 'param'，
+    //   kind === 'param' 时轴渲染在 li 这张图层卡片内；duration 渲染在阶段卡片底部。
+    //   同一时刻只开一个，切走/删除/换灯组都会收起。
+    gauge: null,
+    // 正在收起的那条轴的快照：播完收缩动画后置 null（WXML 据此保留节点）。
+    gaugeClosing: null,
+    // 灯效磁贴面板：effectPickerOpen + 目标定位（si/li）。点卡头图标方块打开，
+    // 选一个灯效后按 schema 重建参数区（ADR-0018）。
+    effectPickerOpen: false,
+    effectPickerTarget: null,
+    // 面板里高亮"当前灯效"用：目标图层的 effect id（打开时写入）。
+    currentEffectId: 0,
     // 颜色弹层（#33）。
     colorPickerOpen: false,
     colorPickerTarget: null, // 目标 field 定位（si/li/fi），随 setData 同步给 WXML
@@ -396,16 +518,12 @@ Page({
     // 同步状态条（autoSync 驱动）：state 为 syncing/synced/failed/local，idle 不显示。
     syncState: 'idle',
     syncAt: '',
-    // 静态选项
-    effectNames: EFFECT_NAMES,
-    transitionOptions: TRANSITION_OPTIONS,
-    loopOptions: LOOP_OPTIONS,
+    // 静态选项：灯效磁贴面板的数据源（id/label/icon）
+    effectOptions: EFFECT_OPTIONS,
     // 上限透传给 WXML（避免模板里硬编码 5/2 与 JS 校验漂移）。
     groupsPerPinMax: LIMITS.groupsPerPinMax,
     stepsPerGroupMax: LIMITS.stepsPerGroupMax,
     layersPerStepMax: LIMITS.layersPerStepMax,
-    // 当前阶段两格都空 → WXML 提示"灯珠不亮"（_refreshTimeline 维护）。
-    activeStepEmpty: false,
   },
 
   onLoad(options) {
@@ -414,11 +532,6 @@ Page({
     const app = getApp()
     this._deviceId = (app && app.globalData && app.globalData.currentDeviceId) || null
     _uidSeq = 1
-    try {
-      this._winW = (wx.getSystemInfoSync() || {}).windowWidth || 375
-    } catch (e) {
-      this._winW = 375
-    }
     this._loadFromStore(Number.isFinite(pin) ? pin : 0)
     this.setData({ simMode: !!(app && app.globalData && app.globalData.simMode) })
     // 同步状态条订阅（autoSync 全局单例）；页面卸载时退订。
@@ -430,22 +543,10 @@ Page({
   },
 
   onUnload() {
-    this._stopPreviewLoop()
     if (this._offSync) this._offSync()
+    // 收起动画的定时器：卸载后不该再回调 setData。
+    this._clearGaugeTimer()
     this._syncUnloadGuard()
-  },
-
-  // 切后台停掉预览动画（省电），回来时若弹窗还开着就重取节点并恢复（内部会重启循环）。
-  onHide() {
-    this._stopPreviewLoop()
-  },
-
-  onShow() {
-    if (this.data.layerEditorOpen && wx.nextTick) wx.nextTick(() => this._drawEffectPreview())
-  },
-
-  onReady() {
-    this._measureStage()
   },
 
   // 从 Storage 读该引脚配置 → 编辑态；无配置则初始化默认灯组。
@@ -477,236 +578,219 @@ Page({
       masterPower: getDevicePower(this._deviceId),
       groups,
       activeGroup: 0,
-      activeStepSi: 0,
       dragging: false,
       dragRange: null,
       inCancelZone: false,
     })
     // 初始灯珠网格按 activeGroup=0 渲染，含其他组占用灰显。
     this.setData({ ledCells: this._buildLedCells(groups[0], ledCount, this._computeOccupied(0), null) })
-    this._refreshTimeline()
+    this._refreshStepAxis()
   },
 
-  // ---- 视图导航 --------------------------------------------------------------
+  // ---- 阶段排序 --------------------------------------------------------------
 
-  // 轻点阶段节点：选中该阶段（图层卡片随之切到该阶段）。
-  onSelectStage(e) {
-    if (this.data.dragIndex !== null) return // 拖动中忽略点击
-    const si = Number(e.currentTarget.dataset.si)
-    const group = this.data.groups[this.data.activeGroup]
-    if (!group || !group.steps[si]) return
-    this.setData({ activeStepSi: si, layerEditorOpen: false })
-    this._recalcBubbleX()
-    this._refreshTimeline()
-  },
-
-  // 测量阶段条容器宽度(px)，并按段时长比例(带最小长度)计算各段宽(rpx)。
-  _measureStage() {
-    if (typeof wx === 'undefined' || !wx.createSelectorQuery) return
-    const q = wx.createSelectorQuery().in(this)
-    q.select('.stage-inner').boundingClientRect((r) => {
-      if (r && r.width) {
-        this._stageW = r.width
-        this._recalcSegW()
-      }
-    })
-    q.exec()
-  },
-
-  // 段宽：最小 MIN(rpx)，其余按 duration 比例分配；总宽不足时全取最小（横向滚动）。
-  _recalcSegW() {
+  // 卡片内 ↑↓：与相邻阶段交换位置，保持同一阶段在视线上跟手（列表顺序即播放顺序）。
+  // 用上下移动按钮而不是拖动：纵向拖动与页面滚动手势冲突，且小程序无法阻止滚动抢占。
+  onMoveStep(e) {
+    const ds = e.currentTarget.dataset
+    const si = Number(ds.si)
+    const dir = Number(ds.dir)
     const steps = this.data.groups[this.data.activeGroup].steps
-    const n = steps.length || 1
-    const winW = this._winW || 375
-    const availPx = this._stageW || winW * 0.9
-    const availRpx = (availPx * 750) / winW
-    const MIN = 96
-    let widths
-    if (n * MIN >= availRpx) {
-      widths = []
-      for (let i = 0; i < n; i++) widths.push(MIN)
-    } else {
-      const total = steps.reduce((s, st) => s + (st.duration || 1), 0) || 1
-      const rem = availRpx - n * MIN
-      widths = steps.map((st) => MIN + (rem * (st.duration || 1)) / total)
-    }
-    this._segRpx = widths
-    this.setData({ segW: widths })
-    this._recalcBubbleX()
-  },
-
-  // 气泡箭头水平位置：当前选中段中心(rpx)。stage-inner 左右各 24rpx 外边距，
-  // 气泡卡片同样 24rpx 外边距，二者起点对齐，故段中心即箭头 left。
-  _recalcBubbleX() {
-    const widths = this._segRpx || []
-    const si = this.data.activeStepSi
-    if (!widths.length || si >= widths.length) {
-      this.setData({ bubbleX: 0 })
-      return
-    }
-    let x = 0
-    for (let i = 0; i < si; i++) x += widths[i]
-    x += widths[si] / 2
-    this.setData({ bubbleX: x })
-  },
-
-  // 各段像素宽 / 累计起点(px)，供拖动使用。
-  _segLayoutPx() {
-    const winW = this._winW || 375
-    const k = winW / 750
-    const widths = (this._segRpx || []).map((w) => w * k)
-    const base = []
-    let acc = 0
-    for (let i = 0; i < widths.length; i++) {
-      base.push(acc)
-      acc += widths[i]
-    }
-    return { widths, base, total: acc }
-  },
-
-  // 拖动中按落点避让：被拖段跟手，其余按被拖段宽让位。
-  _recalcOffsets(dragX, hoverIndex) {
-    const dragIndex = this.data.dragIndex
-    const n = this.data.groups[this.data.activeGroup].steps.length
-    const { widths, base } = this._segLayoutPx()
-    const wDrag = widths[dragIndex] || 0
-    const off = {}
-    for (let si = 0; si < n; si++) {
-      if (dragIndex === null || dragIndex === si) {
-        off[si] = dragIndex === si ? dragX - base[si] : 0
-        continue
-      }
-      let d = 0
-      if (dragIndex < hoverIndex && si > dragIndex && si <= hoverIndex) d = -wDrag
-      else if (dragIndex > hoverIndex && si >= hoverIndex && si < dragIndex) d = wDrag
-      off[si] = d
-    }
-    return off
-  },
-
-  // 长按段：进入跟手拖动。
-  onStageLongPress(e) {
-    const si = Number(e.currentTarget.dataset.si)
-    const t = (e.touches && e.touches[0]) || (e.changedTouches && e.changedTouches[0]) || {}
-    this._dragStartClientX = t.clientX || 0
-    const { base } = this._segLayoutPx()
-    const startX = base[si] || 0
-    this.setData({ dragIndex: si, dragX: startX, hoverIndex: si, enterIndex: -1, offsets: this._recalcOffsets(startX, si) })
+    const to = si + dir
+    if (!steps[si] || to < 0 || to >= steps.length || !dir) return
+    this._editActiveGroup((group, arr) => {
+      const moved = arr.splice(si, 1)[0]
+      arr.splice(to, 0, moved)
+    })
+    this._resetGauge()
     if (wx.vibrateShort) wx.vibrateShort({ type: 'light' })
   },
 
-  onStageTouchMove(e) {
-    if (this.data.dragIndex === null) return
-    const t = e.touches && e.touches[0]
-    if (!t) return
-    const { widths, base, total } = this._segLayoutPx()
-    const wDrag = widths[this.data.dragIndex] || 0
-    const x = Math.max(0, Math.min(total - wDrag, (base[this.data.dragIndex] || 0) + (t.clientX - this._dragStartClientX)))
-    // 落点：被拖段中心落在哪一段区间。
-    const center = x + wDrag / 2
-    let hover = 0
-    for (let i = 0; i < widths.length; i++) {
-      if (center >= base[i]) hover = i
+  // ---- 刻度轴（圆环 = 参数，点开后在卡片下方展开轴） --------------------------
+
+  // 点数值圆环：展开/收起该参数的刻度轴。同一枚环再点一次收起；点别的环直接换过去。
+  // 阶段时长也走这条路径（kind='duration'），圆环就是左轴上的那个节点——
+  // 参数轴渲染在所属图层卡片内（不再往阶段卡片底部另起一块）。
+  onToggleGauge(e) {
+    const ds = e.currentTarget.dataset
+    const si = Number(ds.si)
+    const kind = ds.kind || 'param'
+    const li = Number(ds.li)
+    const name = ds.name || ''
+    const cur = this.data.gauge
+    if (cur && cur.si === si && cur.kind === kind && cur.li === li && cur.name === name) {
+      this._closeGauge()
+      return
     }
-    const changed = hover !== this.data.hoverIndex
-    this.setData({ dragX: x, hoverIndex: hover, offsets: this._recalcOffsets(x, hover) })
-    if (changed && wx.vibrateShort) wx.vibrateShort({ type: 'light' })
+    const step = this.data.groups[this.data.activeGroup].steps[si]
+    if (!step) return
+    let gauge
+    if (kind === 'duration') {
+      gauge = this._durationGauge(si, step)
+    } else {
+      const layer = step.layers[li]
+      const field = layer && (layer.fields || []).find((f) => f.name === name)
+      if (!field || field.type === 'rgb' || field.options) return // 色盘走弹层，枚举走选项卡
+      gauge = this._paramGauge(si, li, field)
+    }
+    if (!gauge) return
+    this._openGauge(gauge)
+    if (wx.vibrateShort) wx.vibrateShort({ type: 'light' })
   },
 
-  onStageTouchEnd() {
-    if (this.data.dragIndex === null) return
-    const from = this.data.dragIndex
-    const to = this.data.hoverIndex
-    if (to !== from) {
-      this._editActiveGroup((group, arr) => {
-        const moved = arr.splice(from, 1)[0]
-        arr.splice(to, 0, moved)
-      })
-      this.setData({ activeStepSi: to, layerEditorOpen: false })
-      this._recalcBubbleX()
-    }
-    this.setData({ dragIndex: null, dragX: 0, offsets: {} })
+  _openGauge(gauge) {
+    this._clearGaugeTimer()
+    this.setData({ gauge, gaugeClosing: null })
   },
 
-  // 点图层卡片：打开该图层的配置弹窗（灯效 + 参数表单都在弹窗里）。
-  // 点空槽卡片 = 在该槽位新建图层，不打开弹窗。
-  onOpenLayerEditor(e) {
+  // 收起刻度轴：gauge 立刻置空（各处都按"没有开着的轴"判断），
+  // 快照交给 gaugeClosing 播一次收缩动画，之后摘掉节点。
+  _closeGauge() {
+    const cur = this.data.gauge
+    if (!cur) return
+    this._clearGaugeTimer()
+    this.setData({ gauge: null, gaugeClosing: cur })
+    this._gaugeTimer = setTimeout(() => {
+      this._gaugeTimer = null
+      this.setData({ gaugeClosing: null })
+    }, GAUGE_ANIM_MS)
+  },
+
+  // 结构性改动（换组/删段/删图层/换灯效）直接清掉轴，不播动画。
+  _resetGauge() {
+    this._clearGaugeTimer()
+    this.setData({ gauge: null, gaugeClosing: null })
+  },
+
+  _clearGaugeTimer() {
+    if (this._gaugeTimer) {
+      clearTimeout(this._gaugeTimer)
+      this._gaugeTimer = null
+    }
+  },
+
+  // 阶段时长刻度轴。时长没有"图层"，渲染在阶段卡片底部。
+  _durationGauge(si, step) {
+    const min = LIMITS.stepDurationMin
+    const max = LIMITS.stepDurationMax
+    const value = clamp(step.duration, min, max)
+    return {
+      si,
+      li: -1,
+      kind: 'duration',
+      name: 'duration',
+      label: '时长',
+      min,
+      max,
+      steps: max - min + 1,
+      value,
+      // 时长读数是秒：1-60s 换算成百分比反而看不出还剩多久。
+      readout: `${value}s`,
+      ratio: gaugeRatioOf(value, min, max),
+    }
+  },
+
+  // 灯效参数刻度轴（都是连续量，刻度不排数字，只留一条线与手柄）。
+  _paramGauge(si, li, field) {
+    const value = clamp(field.value, field.min, field.max)
+    const ratio = gaugeRatioOf(value, field.min, field.max)
+    return {
+      si,
+      li,
+      kind: 'param',
+      name: field.name,
+      label: field.label,
+      min: field.min,
+      max: field.max,
+      steps: field.steps,
+      value,
+      readout: `${percentOfRatio(ratio)}%`,
+      ratio,
+    }
+  },
+
+  // 刻度轴拖动：像素位置 → 量程比例 → 量化后的值，实时写回 VM 并同步圆环。
+  // 拖动中 silent（不下发）；松手由 onGaugeTouchEnd 落盘。
+  _applyGaugeX(touchX) {
+    const gauge = this.data.gauge
+    if (!gauge || !this._gaugeRect || !this._gaugeRect.width) return
+    const ratio = (touchX - this._gaugeRect.left) / this._gaugeRect.width
+    const value = gaugeValueAt(ratio, gauge.min, gauge.max, gauge.steps)
+    if (value === gauge.value) return
+    const nextRatio = gaugeRatioOf(value, gauge.min, gauge.max)
+    this.setData({
+      'gauge.value': value,
+      'gauge.ratio': nextRatio,
+      'gauge.readout': gauge.kind === 'duration' ? `${value}s` : `${percentOfRatio(nextRatio)}%`,
+    })
+    this._writeGauge(value, { silent: true })
+  },
+
+  // 把刻度轴的值写回该量的真相源：时长写 step.duration，参数写 field.value。
+  // 参数写回后重算该图层的圆环/百分比文字/摘要（refreshLayerCard），环与数字才算同步。
+  _writeGauge(value, opts) {
+    const gauge = this.data.gauge
+    if (!gauge) return
+    const si = gauge.si
+    if (gauge.kind === 'duration') {
+      this._editActiveGroup((group, steps) => {
+        steps[si] = Object.assign({}, steps[si], { duration: clamp(value, LIMITS.stepDurationMin, LIMITS.stepDurationMax) })
+      }, opts)
+      return
+    }
+    const li = gauge.li
+    const name = gauge.name
+    this._editActiveGroup((group, steps) => {
+      const layers = steps[si].layers.slice()
+      const layer = Object.assign({}, layers[li])
+      const fields = layer.fields.slice()
+      const f = Object.assign({}, fields.find((fd) => fd.name === name))
+      if (!f || f.type === 'rgb') return
+      applyNumberFieldValue(f, clamp(value, f.min, f.max))
+      const idx = fields.findIndex((fd) => fd.name === name)
+      fields[idx] = f
+      layer.fields = fields
+      layers[li] = refreshLayerCard(layer)
+      steps[si] = Object.assign({}, steps[si], { layers })
+    }, opts)
+  },
+
+  // 刻度轴按下：量定轴宽（后续拖动按它换算比例），并立即吸附到手指位置。
+  onGaugeTouchStart(e) {
+    const t = (e.touches && e.touches[0]) || (e.changedTouches && e.changedTouches[0]) || {}
+    const query = wx.createSelectorQuery()
+    query.in(this)
+    query.select('.gauge__track').boundingClientRect()
+    query.exec((res) => {
+      this._gaugeRect = (res && res[0]) || null
+      if (this._gaugeRect) this._applyGaugeX(t.clientX || 0)
+    })
+  },
+
+  onGaugeTouchMove(e) {
+    const t = (e.touches && e.touches[0]) || (e.changedTouches && e.changedTouches[0]) || {}
+    this._applyGaugeX(t.clientX || 0)
+  },
+
+  // 松手：把当前值正式落盘并下发一次（拖动期间一直 silent）。
+  onGaugeTouchEnd() {
+    const gauge = this.data.gauge
+    if (!gauge) return
+    this._writeGauge(gauge.value, undefined)
+  },
+
+  // 点空槽：在该槽位新建图层。
+  // 换灯效走原生 picker（见 WXML 的 layer-row__effect），不用 showActionSheet：
+  // 灯效有 8 种，而 showActionSheet 的 itemList 上限是 6 项。
+  onLayerCardTap(e) {
     const si = Number(e.currentTarget.dataset.si)
     const li = Number(e.currentTarget.dataset.li)
     const step = this.data.groups[this.data.activeGroup].steps[si]
     const layer = step && step.layers && step.layers[li]
-    if (!layer) return
-    if (layer.empty) {
-      this.onAddLayer(e)
-      return
-    }
-    this.setData({ layerEditorOpen: true, layerEditorSi: si, layerEditorLi: li })
-    this._preparePreview(si, li, true)
-    // canvas 节点在 wx:if 内，必须等下一帧再取节点。
-    if (wx.nextTick) wx.nextTick(() => this._drawEffectPreview())
+    if (!layer || !layer.empty) return
+    this.onAddLayer(e)
   },
 
-  onCloseLayerEditor() {
-    this._stopPreviewLoop()
-    this.setData({ layerEditorOpen: false })
-  },
-
-  // 预览数据装配：目标阶段 → 各图层渲染参数、灯珠数、长条几何。
-  // 弹窗内每次字段变更都调用（灯珠数会影响几何）；resetView 仅在打开弹窗时置位。
-  _preparePreview(si, li, resetView) {
-    const group = this.data.groups[this.data.activeGroup]
-    const step = group && group.steps[si]
-    if (!step) return
-    // 预览按阶段整体合成（0~2 个图层），编辑中的图层自然包含在内——
-    // 这才能反映"动效层亮灯珠覆盖背景层"的真实输出（镜像固件 compose_layer）。
-    // 空槽不参与合成；两格都空时预览画布整条不亮。
-    this._previewLayers = (step.layers || [])
-      .filter((l) => l && !l.empty && l.effect)
-      .map((l) => ({ effect: l.effect, params: fieldsToParams(l.fields || []) }))
-    const leds = effectPreview.stripLength(group)
-    this._previewLeds = leds
-    this._previewGeometry = effectPreview.stripPoints(leds, PREVIEW_STRIP)
-    if (resetView || this._previewElapsed === undefined) {
-      this._previewElapsed = 0
-      // 初始视角略偏侧 + 略俯视：能看出灯条的纵深与灯珠层次，又保住横向长条形状。
-      this._previewYaw = -0.28
-      this._previewPitch = 0.22
-      this._previewSway = 0
-    }
-    if (this.data.previewLeds !== leds) this.setData({ previewLeds: leds })
-    if (this.data.previewLayerCount !== this._previewLayers.length) {
-      this.setData({ previewLayerCount: this._previewLayers.length })
-    }
-  },
-
-  // 预览舞台拖动旋转：水平拖 → 绕 y 轴，垂直拖 → 俯仰。
-  // 两个方向都限位：长条转过 ±50° 会缩成一条斜线，看不出灯珠阵列。
-  onPreviewTouchStart(e) {
-    const t = (e.touches && e.touches[0]) || (e.changedTouches && e.changedTouches[0]) || {}
-    this._previewDragging = true
-    this._previewTouchAt = Date.now()
-    this._previewTouchStart = { x: t.clientX || 0, y: t.clientY || 0 }
-    this._previewStartAngles = { yaw: this._previewYaw || 0, pitch: this._previewPitch || 0 }
-  },
-
-  onPreviewTouchMove(e) {
-    if (!this._previewDragging) return
-    const t = (e.touches && e.touches[0]) || {}
-    const start = this._previewTouchStart
-    const angles = this._previewStartAngles
-    if (!start || !angles) return
-    const dx = (t.clientX || 0) - start.x
-    const dy = (t.clientY || 0) - start.y
-    this._previewYaw = clamp(angles.yaw + dx * 0.012, -PREVIEW_YAW_LIMIT, PREVIEW_YAW_LIMIT)
-    this._previewPitch = clamp(angles.pitch + dy * 0.010, -PREVIEW_PITCH_LIMIT, PREVIEW_PITCH_LIMIT)
-    this._previewTouchAt = Date.now()
-    this._renderPreviewFrame()
-  },
-
-  onPreviewTouchEnd() {
-    this._previewDragging = false
-    this._previewTouchAt = Date.now()
-  },
 
   // 灯珠网格渲染模型：按 state 渲染（空/选中/占用/拖选起终/拖选中间）。
   // occupied: 其他组占用的格号集合；dragRange: [min,max] 拖选临时区间。
@@ -802,217 +886,29 @@ Page({
     group.steps = steps
     groups[this.data.activeGroup] = group
     this.setData({ groups })
-    this._refreshTimeline()
-    // 图层弹窗开着时，参数变更 → 重建预览（几何可能随灯珠数变化）并重绘。
-    if (this.data.layerEditorOpen) {
-      this._preparePreview(this.data.layerEditorSi, this.data.layerEditorLi)
-    }
+    this._refreshStepAxis()
+    // 刻度轴开着且改的是正在调的那个量 → 位置/文本已由拖动处就地更新，无需再算。
     if (!(opts && opts.silent)) this._markDirty()
   },
 
-  // 阶段时间轴图数据（泳道甘特）：当前灯组的 steps → 归一化时间窗 + 图层子段。
-  // 与横向分段条互补：分段条用于选中/拖排序，时间轴图用于看"总时长比例 + 图层构成"。
-  _refreshTimeline() {
+  // 竖向时间轴左轴的派生数据：每段起始时刻 = 前序 duration 累加（含本段时长），
+  // 节点环色取该段首个图层灯效的主题色（空阶段给空串，由 CSS 兜底灰环）。
+  _refreshStepAxis() {
     const group = this.data.groups[this.data.activeGroup]
-    if (!group) {
-      this.setData({ timeline: [], timelineTotal: 0, timelineLegend: [], activeStepEmpty: true })
-      return
-    }
-    const timeline = charts.buildTimeline(group.steps || [])
-    // 选中态：时间轴图里当前阶段高亮。
-    const si = this.data.activeStepSi
-    let total = 0
-    const seen = {}
-    const legend = []
-    for (const seg of timeline) {
-      seg.active = seg.si === si
-      total += seg.duration
-      for (const ly of seg.layers) {
-        if (seen[ly.effect]) continue
-        seen[ly.effect] = true
-        legend.push({
-          effect: ly.effect,
-          name: EFFECT_LABELS[ly.effect] || `效果 ${ly.effect}`,
-          color: ly.color,
-        })
+    const steps = (group && group.steps) || []
+    let acc = 0
+    const stepAxis = steps.map((step) => {
+      const layers = step.layers || []
+      const first = layers.find((l) => l && !l.empty && l.effect)
+      const axis = {
+        startAt: Math.round(acc * 10) / 10,
+        color: first ? charts.effectColor(first.effect) : '',
+        allEmpty: !first,
       }
-    }
-    // 当前阶段两格都空 → 页面提示"灯珠不亮"（与下发语义一致）。
-    const layers = (group.steps && group.steps[si] && group.steps[si].layers) || []
-    const activeStepEmpty = !layers.some((l) => l && !l.empty)
-    this.setData({ timeline, timelineTotal: Math.round(total * 10) / 10, timelineLegend: legend, activeStepEmpty })
-  },
-
-  // 3D 灯效预览 canvas：把阶段的灯效逐灯珠渲染后投影成长条灯条。
-  // 页面只有这一个预览 canvas（图层弹窗内）；字段变动重绘，弹窗打开时动画自转。
-  _drawEffectPreview() {
-    if (typeof wx === 'undefined' || !wx.createSelectorQuery) return
-    const step = this.data.groups[this.data.activeGroup] &&
-      this.data.groups[this.data.activeGroup].steps[this.data.layerEditorSi]
-    const layer = step && step.layers && step.layers[this.data.layerEditorLi]
-    if (!layer || layer.empty) return
-    const query = wx.createSelectorQuery().in(this)
-    query.select('.effect3d-canvas').fields({ node: true, size: true })
-    query.exec((res) => {
-      const info = res && res[0]
-      if (!info || !info.node) return
-      const canvas = info.node
-      const ctx = canvas.getContext('2d')
-      const dpr = (wx.getSystemInfoSync && wx.getSystemInfoSync().pixelRatio) || 2
-      const w = info.width || 300
-      const h = info.height || 180
-      canvas.width = w * dpr
-      canvas.height = h * dpr
-      this._previewCanvas = { canvas, ctx, w, h, dpr }
-      this._renderPreviewFrame()
-      this._startPreviewLoop()
+      acc += Math.max(0.1, Number(step.duration) || 1)
+      return axis
     })
-  },
-
-  // 单帧：动画时间 + 相机角度 → 灯珠屏幕坐标与颜色。ctx 用 CSS 像素坐标（已按 dpr 缩放）。
-  // 画法分三层：灯条板身（带一点厚度感的圆角长条）→ 每颗灯珠的发光 → 灯芯。
-  // 发光用 lighter（加色）混合叠两个圆，比逐颗建径向渐变便宜得多。
-  _renderPreviewFrame() {
-    const view = this._previewCanvas
-    if (!view) return
-    const { ctx, w, h, dpr } = view
-    const layers = this._previewLayers
-    if (!layers || !layers.length) return
-    const colors = effectPreview.renderStageStrip(layers, this._previewLeds, this._previewElapsed || 0)
-    const points = effectPreview.projectPoints(this._previewGeometry, {
-      width: w,
-      height: h,
-      yaw: this._previewYaw || 0,
-      pitch: this._previewPitch || 0,
-      distance: PREVIEW_LENS,
-      focal: PREVIEW_LENS,
-      yawRange: PREVIEW_YAW_LIMIT,
-      pitchRange: PREVIEW_PITCH_LIMIT,
-    })
-    if (!points.length) return
-    const scale = w / 300
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
-    ctx.clearRect(0, 0, w, h)
-    // 灯条板身：灯珠连成一条（半透明底 + 描边），先铺出"长条灯条"的实体感。
-    this._drawStripBody(ctx, points, scale)
-    // 由远及近绘制：近处灯珠盖住远处。
-    const order = points.map((p, i) => i).sort((a, b) => points[b].depth - points[a].depth)
-    ctx.globalCompositeOperation = 'lighter'
-    for (const i of order) {
-      const p = points[i]
-      const c = colors[i] || [0, 0, 0]
-      const lit = c[0] + c[1] + c[2]
-      if (lit <= 0) continue
-      // 深度衰减：越远越暗，模拟空气透视。
-      const depthK = Math.min(1, Math.max(0.35, p.rel || 1))
-      const core = Math.max(1.1, 2.2 * (p.rel || 1) * scale)
-      const halo = core * 3.4
-      const strength = (lit / 765) * depthK
-      // 光晕：淡而大。
-      ctx.fillStyle = `rgba(${c[0]},${c[1]},${c[2]},${0.30 * strength})`
-      ctx.beginPath()
-      ctx.arc(p.x, p.y, halo, 0, Math.PI * 2)
-      ctx.fill()
-      // 灯芯：提亮到接近白，模拟 LED 过曝核心。
-      const wr = Math.min(255, Math.round(c[0] + 70 * strength))
-      const wg = Math.min(255, Math.round(c[1] + 70 * strength))
-      const wb = Math.min(255, Math.round(c[2] + 70 * strength))
-      ctx.fillStyle = `rgba(${wr},${wg},${wb},${Math.min(1, 0.55 + 0.45 * strength)})`
-      ctx.beginPath()
-      ctx.arc(p.x, p.y, core, 0, Math.PI * 2)
-      ctx.fill()
-    }
-    ctx.globalCompositeOperation = 'source-over'
-  },
-
-  // 灯条板身：把灯珠位置连成一条带宽度的长条（模拟柔性灯带的白色基板）。
-  // 用每个点向两侧法线方向偏移半个条宽再串成闭合路径，宽度随透视深度缩放。
-  _drawStripBody(ctx, points, scale) {
-    const n = points.length
-    if (n < 2) return
-    const halfW = (pt) => Math.max(1.6, 3.4 * (pt.rel || 1) * scale)
-    const left = []
-    const right = []
-    for (let i = 0; i < n; i++) {
-      const p = points[i]
-      // 切线方向用相邻点差分（端点退化为一段）。
-      const a = points[Math.max(0, i - 1)]
-      const b = points[Math.min(n - 1, i + 1)]
-      const dx = b.x - a.x
-      const dy = b.y - a.y
-      const len = Math.hypot(dx, dy) || 1
-      // 法线：切线旋转 90°。
-      const nx = -dy / len
-      const ny = dx / len
-      const hw = halfW(p)
-      left.push({ x: p.x + nx * hw, y: p.y + ny * hw })
-      right.push({ x: p.x - nx * hw, y: p.y - ny * hw })
-    }
-    ctx.beginPath()
-    ctx.moveTo(left[0].x, left[0].y)
-    for (let i = 1; i < n; i++) ctx.lineTo(left[i].x, left[i].y)
-    for (let i = n - 1; i >= 0; i--) ctx.lineTo(right[i].x, right[i].y)
-    ctx.closePath()
-    // 板身底色：略亮的深灰，暗灯珠时也能看出灯条轮廓。
-    ctx.fillStyle = 'rgba(150,156,172,0.16)'
-    ctx.fill()
-    ctx.strokeStyle = 'rgba(170,178,196,0.20)'
-    ctx.lineWidth = Math.max(0.6, 1 * scale)
-    ctx.stroke()
-  },
-
-  // 启动预览动画（弹窗打开时）：灯效时间推进 + 灯条轻微摆动 + 逐帧重绘。
-  // 长条不做整圈自转（转过 90° 会缩成一条斜线），改为在 ±55° 内缓慢来回摆。
-  // 限帧 30fps：灯效本身变化慢，30fps 足够顺滑且省电。
-  _startPreviewLoop() {
-    this._stopPreviewLoop()
-    if (typeof wx === 'undefined') return
-    const FRAME_MS = 33
-    let lastDraw = 0
-    const tick = () => {
-      if (!this._previewRunning) return
-      const now = Date.now()
-      const dt = Math.min(64, now - (this._previewLastTs || now))
-      this._previewLastTs = now
-      // 选色弹层在上时冻结动画（避免用户选色时背景还在跑）。
-      if (!this.data.colorPickerOpen) {
-        this._previewElapsed += dt
-        // 拖动后暂停摆动 1.5s，让用户能停在想看的角度。
-        const idle = now - (this._previewTouchAt || 0) > 1500
-        if (idle && !this._previewDragging) {
-          this._previewSway = (this._previewSway || 0) + dt * 0.0009
-          this._previewYaw = Math.sin(this._previewSway) * PREVIEW_SWAY_YAW - 0.32
-        }
-      }
-      if (now - lastDraw >= FRAME_MS - 2) {
-        lastDraw = now
-        this._renderPreviewFrame()
-      }
-      this._previewRaf = this._requestFrame(tick)
-    }
-    this._previewRunning = true
-    this._previewLastTs = Date.now()
-    this._previewRaf = this._requestFrame(tick)
-  },
-
-  // 逐帧调度：优先 canvas.requestAnimationFrame（2d canvas 节点自带），否则退回 setTimeout。
-  _requestFrame(cb) {
-    const view = this._previewCanvas
-    if (view && view.canvas && typeof view.canvas.requestAnimationFrame === 'function') {
-      return view.canvas.requestAnimationFrame(cb)
-    }
-    return setTimeout(cb, 16)
-  },
-
-  _stopPreviewLoop() {
-    this._previewRunning = false
-    const view = this._previewCanvas
-    if (this._previewRaf && view && view.canvas && typeof view.canvas.cancelAnimationFrame === 'function') {
-      view.canvas.cancelAnimationFrame(this._previewRaf)
-    } else if (this._previewRaf) {
-      clearTimeout(this._previewRaf)
-    }
-    this._previewRaf = null
+    this.setData({ stepAxis, stepsTotal: Math.round(acc * 10) / 10 })
   },
 
   // ---- 顶部 -------------------------------------------------------------------
@@ -1035,16 +931,28 @@ Page({
   _activateGroup(index) {
     if (!this.data.groups[index]) return
     if (index === this.data.activeGroup) return
-    this.setData({ activeGroup: index, activeStepSi: 0, layerEditorOpen: false, dragging: false, dragRange: null, inCancelZone: false })
+    this._clearGaugeTimer()
+    this.setData({ activeGroup: index, gauge: null, gaugeClosing: null, dragging: false, dragRange: null, inCancelZone: false })
     this.setData({ ledCells: this._buildLedCells(this.data.groups[index], this.data.ledCount, this._computeOccupied(index), null) })
-    this._recalcBubbleX()
-    this._refreshTimeline()
-    if (wx.nextTick) wx.nextTick(() => this._measureStage())
+    this._refreshStepAxis()
   },
 
-  // 下拉框选组（picker selector）：越界/同组忽略。
-  onGroupPick(e) {
-    this._activateGroup(Number(e.detail.value))
+  // 点灯组药丸：打开灯组磁贴面板（与灯效面板同款底部弹板）。
+  onOpenGroupPicker() {
+    if (!this.data.groups.length) return
+    this.setData({ groupPickerOpen: true })
+    if (wx.vibrateShort) wx.vibrateShort({ type: 'light' })
+  },
+
+  onCloseGroupPicker() {
+    this.setData({ groupPickerOpen: false })
+  },
+
+  // 磁贴面板里选一个灯组：面板收起后切组（重建灯珠网格与时间轴）。
+  onPickGroup(e) {
+    const index = Number(e.currentTarget.dataset.group)
+    this.setData({ groupPickerOpen: false })
+    this._activateGroup(index)
   },
 
   // 打开当前组配置弹窗（名称 + 灯珠范围拖选内嵌，修改即推送）。
@@ -1218,14 +1126,12 @@ Page({
     this._editActiveGroup((group, steps) => {
       steps.push(defaultStep(newSi))
     })
-    // 添加后选中新阶段；新节点播放一次进入动画。
-    this.setData({ activeStepSi: newSi, enterIndex: newSi, layerEditorOpen: false })
-    this._recalcBubbleX()
-    this._refreshTimeline() // 选中态变了，时间轴高亮需重算
+    // 新卡片播放一次淡入；新阶段在最底部，滚动落点交给系统即可。
+    this._resetGauge()
+    this.setData({ enterIndex: newSi })
     setTimeout(() => {
       if (this.data.enterIndex === newSi) this.setData({ enterIndex: -1 })
     }, 300)
-    if (wx.nextTick) wx.nextTick(() => this._measureStage())
   },
 
   onDeleteStep(e) {
@@ -1238,13 +1144,7 @@ Page({
     this._editActiveGroup((group, arr) => {
       arr.splice(si, 1)
     })
-    // 删除后选中顺延：删中间选中原下一个（同下标），删尾选新的最后一个。
-    const nextLen = this.data.groups[this.data.activeGroup].steps.length
-    const nextSi = si < nextLen ? si : nextLen - 1
-    this.setData({ activeStepSi: nextSi, layerEditorOpen: false })
-    this._recalcBubbleX()
-    this._refreshTimeline() // 选中态变了，时间轴高亮需重算
-    if (wx.nextTick) wx.nextTick(() => this._measureStage())
+    this._resetGauge()
   },
 
   onStageNameInput(e) {
@@ -1252,51 +1152,6 @@ Page({
     const v = e.detail.value
     this._editActiveGroup((group, steps) => {
       steps[si] = Object.assign({}, steps[si], { name: v })
-    })
-  },
-
-  // 时长数字输入：与 slider 双向绑定（onDurationChange 同步改）。
-  onDurationInput(e) {
-    const si = Number(e.currentTarget.dataset.si)
-    const v = clamp(e.detail.value, LIMITS.stepDurationMin, LIMITS.stepDurationMax)
-    this._editActiveGroup((group, steps) => {
-      steps[si] = Object.assign({}, steps[si], { duration: v })
-    })
-    this._recalcSegW()
-  },
-
-  // 时长滑块拖动中：实时更新 VM（不触发下发，松手 onDurationChange 才落盘）。
-  onDurationChanging(e) {
-    const si = Number(e.currentTarget.dataset.si)
-    const v = clamp(e.detail.value, LIMITS.stepDurationMin, LIMITS.stepDurationMax)
-    this._editActiveGroup((group, steps) => {
-      steps[si] = Object.assign({}, steps[si], { duration: v })
-    }, { silent: true })
-    this._recalcSegW()
-  },
-
-  onDurationChange(e) {
-    const si = Number(e.currentTarget.dataset.si)
-    const v = clamp(e.detail.value, LIMITS.stepDurationMin, LIMITS.stepDurationMax)
-    this._editActiveGroup((group, steps) => {
-      steps[si] = Object.assign({}, steps[si], { duration: v })
-    })
-    this._recalcSegW()
-  },
-
-  onTransitionChange(e) {
-    const si = Number(e.currentTarget.dataset.si)
-    const v = Number(e.detail.value)
-    this._editActiveGroup((group, steps) => {
-      steps[si] = Object.assign({}, steps[si], { transition: v })
-    })
-  },
-
-  onLoopChange(e) {
-    const si = Number(e.currentTarget.dataset.si)
-    const v = Number(e.detail.value)
-    this._editActiveGroup((group, steps) => {
-      steps[si] = Object.assign({}, steps[si], { loopMode: v })
     })
   },
 
@@ -1341,122 +1196,79 @@ Page({
       layers[slot] = emptyLayer(slot)
       steps[si] = Object.assign({}, steps[si], { layers })
     })
-    this.setData({ layerEditorOpen: false })
+    this._resetGauge()
   },
 
-  // 切换灯效：重建该图层参数表单（schema 联动，ADR-0018）。
-  onEffectChange(e) {
-    const si = Number(e.currentTarget.dataset.si)
-    const li = Number(e.currentTarget.dataset.li)
-    const opt = EFFECT_OPTIONS[Number(e.detail.value)]
-    if (!opt) return
+  // 点卡头灯效方块：打开磁贴面板（8 种灯效一屏铺开，比原生 picker 好认）。
+  onOpenEffectPicker(e) {
+    const ds = e.currentTarget.dataset
+    const si = Number(ds.si)
+    const li = Number(ds.li)
+    const step = this.data.groups[this.data.activeGroup].steps[si]
+    const layer = step && step.layers && step.layers[li]
+    if (!layer || layer.empty) return
+    this._clearGaugeTimer()
+    this.setData({
+      effectPickerOpen: true,
+      effectPickerTarget: { si, li },
+      currentEffectId: layer.effect,
+      gauge: null,
+      gaugeClosing: null,
+    })
+    if (wx.vibrateShort) wx.vibrateShort({ type: 'light' })
+  },
+
+  onCloseEffectPicker() {
+    this.setData({ effectPickerOpen: false, effectPickerTarget: null })
+  },
+
+  // 磁贴面板里选一个灯效：面板收起，参数区按新 schema 重建。
+  onPickEffect(e) {
+    const id = Number(e.currentTarget.dataset.effect)
+    const target = this.data.effectPickerTarget || {}
+    if (!Number.isFinite(target.si) || !Number.isFinite(target.li)) return
+    this.setData({ effectPickerOpen: false, effectPickerTarget: null })
+    this._selectEffect(target.si, target.li, id)
+  },
+
+  // 换灯效的唯一写入口：只换 effect/params，槽位与 lid 保持不变（位置语义，ADR-0033）。
+  _selectEffect(si, li, effectId) {
+    if (!effectId) return
     this._editActiveGroup((group, steps) => {
       const layers = steps[si].layers.slice()
       const old = layers[li]
       if (!old || old.empty) return
-      // 换灯效只换 effect/params，槽位与 lid 保持不变（位置语义，ADR-0033）。
-      layers[li] = makeLayer(opt.id, null, old.lid, old.slot)
+      layers[li] = makeLayer(effectId, null, old.lid, old.slot)
       steps[si] = Object.assign({}, steps[si], { layers })
     })
+    this._resetGauge()
   },
 
-  // 参数输入：标量数字走 input；枚举 picker / 连续滑块走 onParamChange。rgb 走色块弹层（#33）。
-  onParamInput(e) {
+  // 枚举参数选项卡：点一下直接换档（不再拖刻度轴），并收起已开着的轴。
+  onPickOption(e) {
     const ds = e.currentTarget.dataset
     const si = Number(ds.si)
     const li = Number(ds.li)
-    const fi = Number(ds.fi)
-    const field = this._locateField(si, li, fi)
-    if (!field) return
-    if (field.type === 'rgb') {
-      // rgb 已由 onOpenColorPicker + onColorSelected 处理；旧 data-ch 入口不再绑定。
-      return
-    }
-    // 标量（u8/u16）数字输入。
-    const raw = e.detail.value
+    const name = ds.name || ''
+    const optIndex = Number(ds.index)
+    const step = this.data.groups[this.data.activeGroup].steps[si]
+    const layer = step && step.layers && step.layers[li]
+    const field = layer && (layer.fields || []).find((f) => f.name === name)
+    if (!field || !field.options || !Number.isFinite(optIndex)) return
     this._editActiveGroup((group, steps) => {
       const layers = steps[si].layers.slice()
-      const layer = Object.assign({}, layers[li])
-      const fields = layer.fields.slice()
-      const f = Object.assign({}, fields[fi])
-      f.value = clamp(raw, f.min, f.max)
-      fields[fi] = f
-      layer.fields = fields
-      layers[li] = refreshLayerCard(layer)
+      const next = Object.assign({}, layers[li])
+      const fields = next.fields.slice()
+      const f = Object.assign({}, fields.find((fd) => fd.name === name))
+      applyNumberFieldValue(f, f.min + optIndex)
+      const idx = fields.findIndex((fd) => fd.name === name)
+      fields[idx] = f
+      next.fields = fields
+      layers[li] = refreshLayerCard(next)
       steps[si] = Object.assign({}, steps[si], { layers })
     })
-  },
-
-  // 参数滑块拖动中：实时更新 VM（不触发下发）。
-  onParamChanging(e) {
-    const ds = e.currentTarget.dataset
-    const si = Number(ds.si)
-    const li = Number(ds.li)
-    const fi = Number(ds.fi)
-    const field = this._locateField(si, li, fi)
-    if (!field) return
-    const raw = clamp(e.detail.value, field.min, field.max)
-    this._editActiveGroup((group, steps) => {
-      const layers = steps[si].layers.slice()
-      const layer = Object.assign({}, layers[li])
-      const fields = layer.fields.slice()
-      const f = Object.assign({}, fields[fi])
-      f.value = raw
-      fields[fi] = f
-      layer.fields = fields
-      layers[li] = refreshLayerCard(layer)
-      steps[si] = Object.assign({}, steps[si], { layers })
-    }, { silent: true })
-  },
-
-  // 参数滑块：连续量按 min~max 写入（松手落盘）。
-  onParamChange(e) {
-    const ds = e.currentTarget.dataset
-    const si = Number(ds.si)
-    const li = Number(ds.li)
-    const fi = Number(ds.fi)
-    const field = this._locateField(si, li, fi)
-    if (!field) return
-    if (field.type === 'rgb') {
-      // rgb 已由 onOpenColorPicker + onColorSelected 处理；旧 data-ch 入口不再绑定。
-      return
-    }
-    const raw = e.detail.value
-    this._editActiveGroup((group, steps) => {
-      const layers = steps[si].layers.slice()
-      const layer = Object.assign({}, layers[li])
-      const fields = layer.fields.slice()
-      const f = Object.assign({}, fields[fi])
-      f.value = clamp(raw, f.min, f.max)
-      fields[fi] = f
-      layer.fields = fields
-      layers[li] = refreshLayerCard(layer)
-      steps[si] = Object.assign({}, steps[si], { layers })
-    })
-  },
-
-  // 枚举单选：点击胶囊选项，按序号 + min 偏移还原协议值。
-  onParamOptionTap(e) {
-    const ds = e.currentTarget.dataset
-    const si = Number(ds.si)
-    const li = Number(ds.li)
-    const fi = Number(ds.fi)
-    const oi = Number(ds.oi)
-    const field = this._locateField(si, li, fi)
-    if (!field || !field.options) return
-    const raw = field.min + oi
-    this._editActiveGroup((group, steps) => {
-      const layers = steps[si].layers.slice()
-      const layer = Object.assign({}, layers[li])
-      const fields = layer.fields.slice()
-      const f = Object.assign({}, fields[fi])
-      f.value = clamp(raw, f.min, f.max)
-      f.displayValue = oi
-      fields[fi] = f
-      layer.fields = fields
-      layers[li] = refreshLayerCard(layer)
-      steps[si] = Object.assign({}, steps[si], { layers })
-    })
+    this._resetGauge()
+    if (wx.vibrateShort) wx.vibrateShort({ type: 'light' })
   },
 
     // ---- 颜色弹层（#33） ---------------------------------------------------------

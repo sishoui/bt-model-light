@@ -5,6 +5,8 @@
 .profile-hero {
   margin-top: 24rpx;
   padding: 32rpx;
+  /* 登录/退出登录会整块换内容（高度变化）：让高度自己过渡，别一帧撑开 */
+  animation: bt-rise-in var(--bt-dur-slow) var(--bt-ease-out) both;
 }
 
 .profile-hero__row {
@@ -29,6 +31,9 @@
   border-radius: 50%;
   overflow: hidden;
   background: var(--bt-color-bg-input);
+  /* 换头像/登录态切换：底色与描边过渡，不是硬切 */
+  transition: background-color var(--bt-dur) var(--bt-ease-out),
+    border-color var(--bt-dur) var(--bt-ease-out);
 }
 
 .profile-hero__avatar--placeholder {
@@ -182,6 +187,7 @@
   display: flex;
   align-items: flex-end;
   background: rgba(17, 24, 39, 0.35);
+  animation: bt-fade-in var(--bt-dur) var(--bt-ease-out) both;
 }
 
 .sheet {
@@ -193,6 +199,8 @@
   box-sizing: border-box;
   border-radius: 40rpx 40rpx 0 0;
   background: var(--bt-color-bg-elevated);
+  /* 从底部升起：高度没变，但"出现"本身要有过程 */
+  animation: bt-sheet-up var(--bt-dur-slow) var(--bt-ease-out) both;
 }
 
 /* 顶部抓手：暗示可下滑关闭 */
@@ -286,17 +294,37 @@
   min-height: 0;
 }
 
+/* 柱体高度由 item.pct 内联驱动 → 过渡让"换档/刷新"是生长而不是跳变。 */
 .log-chart__bar {
   width: 56%;
   min-height: 6rpx;
   border-radius: 999rpx 999rpx 4rpx 4rpx;
   background: var(--bt-color-accent);
-  transition: height 0.25s ease-out;
+  transform-origin: 50% 100%;
+  /* 入场：从底部按比例长出来（scaleY 0→1）。高度本身由内联 pct 决定，
+     所以入场用 transform，不跟 pct 的 height 过渡互相打架。 */
+  animation: log-bar-grow var(--bt-dur-slow) var(--bt-ease-pop) both;
+  animation-delay: var(--col-delay, 0s);
+  transition: height var(--bt-dur-slow) var(--bt-ease-out),
+    background-color var(--bt-dur) var(--bt-ease-out);
 }
 
+@keyframes log-bar-grow {
+  from {
+    transform: scaleY(0);
+  }
+  to {
+    transform: scaleY(1);
+  }
+}
+
+/* 空桶：高度只有 4rpx，换档时不该跳；用同一套过渡但更短 */
 .log-chart__bar--empty {
   min-height: 4rpx;
   background: var(--bt-color-gray-4);
+  /* 入场不要"长出来"的夸张效果，零值的柱就是一条贴地线 */
+  animation: none;
+  opacity: 0.9;
 }
 
 .log-chart__label {
@@ -367,6 +395,7 @@
   padding: 48rpx;
   box-sizing: border-box;
   background: rgba(17, 24, 39, 0.4);
+  animation: bt-fade-in var(--bt-dur) var(--bt-ease-out) both;
 }
 
 .ota-panel {
@@ -378,6 +407,7 @@
   border-radius: 40rpx;
   background: var(--bt-color-bg-elevated);
   box-shadow: var(--bt-shadow-raised);
+  animation: bt-pop-in var(--bt-dur-slow) var(--bt-ease-pop) both;
 }
 
 .ota-panel__head {
@@ -426,7 +456,9 @@
   height: 100%;
   border-radius: 999rpx;
   background: var(--bt-color-accent);
-  transition: width 0.2s ease-out;
+  /* OTA 进度是逐个分块推进的：过渡比常规长一点，避免每次上报都"咔"一下跳 */
+  transition: width var(--bt-dur) var(--bt-ease-out),
+    background-color var(--bt-dur) var(--bt-ease-out);
 }
 
 .ota-panel__bar--error {

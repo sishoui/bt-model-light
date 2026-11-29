@@ -174,7 +174,12 @@
         <text class="log-chart__total">共 {{errorLogCount}} 条 · 峰值 {{errorChartMax}}</text>
       </view>
       <view class="log-chart__bars">
-        <view wx:for="{{errorBuckets}}" wx:key="label" class="log-chart__col">
+        <view
+          wx:for="{{errorBuckets}}"
+          wx:key="label"
+          class="log-chart__col"
+          style="--col-delay: {{index * 45}}ms;"
+        >
           <text class="log-chart__count">{{item.count || ''}}</text>
           <view class="log-chart__bar-wrap">
             <view
