@@ -233,20 +233,29 @@ describe('pin-detail 竖向时间轴布局约束', () => {
     expect(prop(ruleBody(css, '.layer-row__inner'), 'overflow')).toBe('hidden')
   })
 
-  test('空槽的磁贴/删除按钮靠类名收起，不是 wx:if 直接摘掉', () => {
-    // 磁贴与删除按钮只在已配置时可用，但节点必须常驻才能播"缩进去"。
-    expect(wxml).toMatch(/effect-tile--gone/)
-    expect(wxml).toMatch(/layer-row__del--gone/)
-    expect(wxml).not.toMatch(/wx:if="\{\{!layer\.empty\}\}"[\s\S]{0,120}effect-tile/)
+  test('空槽卡片只有一行添加：卡头在已配置内容里，跟着一起收起', () => {
+    // 空槽不再单独收起磁贴/删除按钮——整个卡头搬进「已配置」那个 content 容器，
+    // 空槽时随 grid-template-rows: 0fr 一起收成零高，卡片高度就是一行添加。
+    const emptyPart = wxml.slice(0, wxml.indexOf('layer-row__content--{{layer.empty ? \'closed\''))
+    expect(emptyPart).not.toContain('layer-row__head')
+    expect(emptyPart).not.toContain('effect-tile')
+    expect(emptyPart).not.toContain('layer-row__del')
+    expect(emptyPart).toContain('layer-row__add-text')
 
-    const tile = ruleBody(css, '.effect-tile--gone')
-    expect(prop(tile, 'opacity')).toBe('0')
-    expect(prop(tile, 'max-width')).toBe('0')
-    // 收起动画要真的能播：基类必须过渡 max-width。
-    expect(prop(ruleBody(css, '.effect-tile'), 'transition')).toContain('max-width')
-    const del = ruleBody(css, '.layer-row__del--gone')
-    expect(prop(del, 'width')).toBe('0')
-    expect(prop(ruleBody(css, '.layer-row__del'), 'transition')).toContain('width')
+    // 旧的逐元素收起机制已无节点使用，类名与过渡一并清掉。
+    expect(wxml).not.toMatch(/effect-tile--gone/)
+    expect(wxml).not.toMatch(/layer-row__del--gone/)
+    expect(css).not.toContain('.effect-tile--gone')
+    expect(css).not.toContain('.layer-row__del--gone')
+    // 「图层 N · 角色」标题已删除。
+    expect(css).not.toContain('.layer-row__title')
+  })
+
+  test('空槽不再为卡头留 padding，高度压到一行', () => {
+    const empty = ruleBody(css, '.layer-row--empty')
+    expect(prop(empty, 'padding')).toBe('0 20rpx')
+    // 收起 padding 也是过渡的，换态不跳。
+    expect(prop(ruleBody(css, '.layer-row'), 'transition')).toContain('padding')
   })
 
   test('空槽虚线框不参与布局（border 会让换态时整行重排）', () => {

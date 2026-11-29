@@ -121,15 +121,16 @@
           >✕</view>
         </view>
 
-        <!-- 图层：纵向一列（背景 / 动效固定两槽）。卡头显示灯效名（点它换灯效），
-             下面一排圆环是该灯效的可调参数：环长 = 值占量程比例，没有弹窗。
-             空槽显示「＋ 添加」，点它在该槽位新建；删完回到空槽，另一格原位不动；
+        <!-- 图层：纵向一列（背景 / 动效固定两槽）。空槽只有一行「＋ 添加背景/动效」，
+             点它在该槽位新建；已配置后展开卡头（灯效磁贴，点它换灯效）+ 参数圆环：
+             环长 = 值占量程比例，没有弹窗。删完回到空槽，另一格原位不动；
              两格都空 = 该阶段不亮（ADR-0033）。
 
              加/删图层必须看得见"长出来/缩回去"：所以两种内容**都常驻**，
              各自套一层 .layer-row__content（grid 0fr ↔ 1fr 过渡高度），
-             由 layer.empty 决定谁展开。用 wx:if 换节点的话节点被销毁重建，
-             任何 transition 都插不进去——这是"点了没动画"的根因。
+             由 layer.empty 决定谁展开。卡头属于"已配置"那半边——空槽时随内容一起
+             收成零高，空卡片才只剩一行添加，不用再给磁贴/删除单独做收起动画。
+             用 wx:if 换节点的话节点被销毁重建，任何 transition 都插不进去。
              wx:key 用 lid（= 按槽位的稳定身份）：之前是空槽 slot-N、填充后新 uid，
              一变就整行重建。 -->
         <view class="layer-list">
@@ -140,32 +141,8 @@
             wx:for-index="li"
             class="layer-row {{layer.empty ? 'layer-row--empty' : ''}}"
           >
-            <!-- 卡头：图层槽名 + 灯效方块磁贴（图标 + 名称，点它开灯效面板）+ 删除。
-                 磁贴与删除只在"已配置"时可用：用宽度/透明度收起，不用 wx:if。 -->
-            <view class="layer-row__head">
-              <text class="layer-row__title">图层 {{li + 1}} · {{layer.role}}</text>
-              <view
-                class="effect-tile bt-pressable {{layer.empty ? 'effect-tile--gone' : ''}} {{gauge && gauge.si === si && gauge.li === li ? 'effect-tile--on' : ''}}"
-                style="--tile-color: {{layer.accent}};"
-                data-si="{{si}}"
-                data-li="{{li}}"
-                bindtap="onOpenEffectPicker"
-              >
-                <view class="effect-tile__icon">
-                  <view class="bt-ico bt-ico--e-{{layer.effectIcon}}"></view>
-                </view>
-                <text class="effect-tile__name">{{layer.effectName}}</text>
-                <text class="effect-tile__caret">▾</text>
-              </view>
-              <view
-                class="layer-row__del bt-pressable {{layer.empty ? 'layer-row__del--gone' : ''}}"
-                data-si="{{si}}"
-                data-li="{{li}}"
-                catchtap="onDeleteLayer"
-              >✕</view>
-            </view>
-
-            <!-- 空槽内容：layer.empty 时为展开态 -->
+            <!-- 空槽内容：layer.empty 时为展开态。只有一行添加——空卡片上没有卡头，
+                 少了「图层 N · 角色」那行标题，卡片高度就压到一行高度。 -->
             <view class="layer-row__content layer-row__content--{{layer.empty ? 'open' : 'closed'}}">
               <view class="layer-row__inner">
                 <view class="layer-row__empty bt-pressable" data-si="{{si}}" data-li="{{li}}" data-slot="{{li}}" bindtap="onLayerCardTap">
@@ -178,6 +155,28 @@
             <!-- 已配置内容：!layer.empty 时为展开态 -->
             <view class="layer-row__content layer-row__content--{{layer.empty ? 'closed' : 'open'}}">
               <view class="layer-row__inner">
+                <!-- 卡头：灯效方块磁贴（图标 + 名称，点它开灯效面板）+ 删除。 -->
+                <view class="layer-row__head">
+                  <view
+                    class="effect-tile bt-pressable {{gauge && gauge.si === si && gauge.li === li ? 'effect-tile--on' : ''}}"
+                    style="--tile-color: {{layer.accent}};"
+                    data-si="{{si}}"
+                    data-li="{{li}}"
+                    bindtap="onOpenEffectPicker"
+                  >
+                    <view class="effect-tile__icon">
+                      <view class="bt-ico bt-ico--e-{{layer.effectIcon}}"></view>
+                    </view>
+                    <text class="effect-tile__name">{{layer.effectName}}</text>
+                    <text class="effect-tile__caret">▾</text>
+                  </view>
+                  <view
+                    class="layer-row__del bt-pressable"
+                    data-si="{{si}}"
+                    data-li="{{li}}"
+                    catchtap="onDeleteLayer"
+                  >✕</view>
+                </view>
                 <!-- 圆环行：rgb 参数是实心色盘（点开颜色弹层），数值参数是细边进度环
                      （环长与环下百分比同源）。枚举参数不占这里，另起整行选项卡。 -->
                 <view class="ring-row">

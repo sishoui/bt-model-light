@@ -501,10 +501,12 @@
   padding: 18rpx 20rpx 20rpx;
   border-radius: var(--bt-radius-inner);
   background: var(--bt-color-bg-sunken);
-  /* 空槽 ↔ 已配置：底色淡出，虚线描边由 ::after 淡入。
+  /* 空槽 ↔ 已配置：底色淡出、padding 收到零（空槽只剩一行添加），
+     虚线描边由 ::after 淡入。
      描边不用 border 的原因：加 2rpx border 会让已配置行的内容宽度少 4rpx，
      换态那一帧整行重排；描边叠在盒子上则零布局影响。 */
-  transition: background-color var(--bt-dur) var(--bt-ease-out);
+  transition: background-color var(--bt-dur) var(--bt-ease-out),
+    padding var(--bt-dur-slow) var(--bt-ease-in-out);
 }
 
 /* 空槽的虚线框：绝对定位描边，不参与布局 */
@@ -522,8 +524,10 @@
   transition: opacity var(--bt-dur) var(--bt-ease-out);
 }
 
-/* 空槽：透明底 + 虚线描边，视觉上比占用槽轻一档 */
+/* 空槽：透明底 + 虚线描边，视觉上比占用槽轻一档。
+   去掉上下 padding 让空卡片只剩「＋ 添加」那一行，不再为卡头预留高度。 */
 .layer-row--empty {
+  padding: 0 20rpx;
   background: transparent;
 }
 
@@ -558,13 +562,6 @@
   gap: 12rpx;
 }
 
-.layer-row__title {
-  flex: 0 0 auto;
-  color: var(--bt-color-label-tertiary);
-  font-size: 22rpx;
-  line-height: 32rpx;
-}
-
 /* 灯效磁贴：方框 + 图标 + 名称，整块可点（换灯效）。
    主题色由内联 style 注入 --tile-color（灯效 id → 主题色）。 */
 .effect-tile {
@@ -581,24 +578,10 @@
   box-shadow: var(--bt-shadow-card);
   box-sizing: border-box;
   overflow: hidden;
-  /* 空槽时磁贴要"缩进去"而不是消失：max-width / padding 一起收。
-     用 wx:if 的话节点被销毁，缩回的过程根本不存在。 */
+  /* 卡片换态（空槽 ↔ 已配置）由外层的 .layer-row__content 管高度，
+     磁贴自己只过渡按压/高亮。 */
   transition: box-shadow var(--bt-dur) var(--bt-ease-out),
-    background-color var(--bt-dur) var(--bt-ease-out),
-    max-width var(--bt-dur-slow) var(--bt-ease-in-out),
-    padding var(--bt-dur-slow) var(--bt-ease-in-out),
-    opacity var(--bt-dur) var(--bt-ease-out);
-}
-
-/* 空槽：磁贴收纳（宽度归零 + 淡出），点击也自然失效。
-   gap 也要收，否则图标与文字之间会留一条缝。 */
-.effect-tile--gone {
-  gap: 0;
-  max-width: 0;
-  padding-left: 0;
-  padding-right: 0;
-  opacity: 0;
-  pointer-events: none;
+    background-color var(--bt-dur) var(--bt-ease-out);
 }
 
 /* 触点反馈：按下时内描边（不位移，避免卡内元素抖动） */
@@ -645,8 +628,7 @@
   line-height: 1;
 }
 
-/* 图层删除：44rpx 热区 + 负边距抵掉多余高度。
-   空槽时用宽度收缩 + 淡出收起（负边距一起收，否则卡头右侧会留个真空）。 */
+/* 图层删除：44rpx 热区 + 负边距抵掉多余高度 */
 .layer-row__del {
   display: flex;
   align-items: center;
@@ -659,17 +641,6 @@
   color: var(--bt-color-danger);
   font-size: 22rpx;
   line-height: 1;
-  transition: width var(--bt-dur-slow) var(--bt-ease-in-out),
-    margin var(--bt-dur-slow) var(--bt-ease-in-out),
-    opacity var(--bt-dur) var(--bt-ease-out);
-}
-
-/* 空槽：删除按钮塌成零宽（负边距一并归零，否则卡头右侧留白） */
-.layer-row__del--gone {
-  width: 0;
-  margin: 0;
-  opacity: 0;
-  pointer-events: none;
 }
 
 /* 空槽添加：整行虚线区内居中 */
