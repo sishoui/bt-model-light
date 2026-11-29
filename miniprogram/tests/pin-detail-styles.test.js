@@ -151,18 +151,59 @@ describe('pin-detail 竖向时间轴布局约束', () => {
     expect(wxml).toContain('onPickEffect')
   })
 
-  test('灯组与灯效共用同一套磁贴面板外壳（不再用原生 picker 下拉）', () => {
-    // 两者都走 .pick-mask / .pick-panel / .pick-card，只有网格列数与卡内容不同。
-    expect(wxml).toContain('class="pick-mask"')
-    expect(wxml).toMatch(/pick-panel__title">选择灯组/)
-    expect(wxml).toMatch(/pick-panel__title">选择灯效/)
-    // 旧的原生 picker 与独立样式类已清理。
+  test('引脚页灯组全在一行等分撑满：1 个占满整行，5 个各占 1/5', () => {
+    // 一行 flex + 每卡 flex:1 → 灯组数变化时自动等分，不会留空槽也不会挤在左边。
+    expect(wxml).toContain('class="group-row"')
+    expect(wxml).toMatch(/class="group-card[^"]*"\s+data-group="\{\{gi\}\}"\s+bindtap="onPickGroup"/)
+    const row = ruleBody(css, '.group-row')
+    expect(prop(row, 'display')).toBe('flex')
+    // 不能是 grid 固定 5 列：只有 1 组时那样会挤在一格。
+    expect(prop(row, 'grid-template-columns')).toBe('')
+    expect(prop(ruleBody(css, '.group-card'), 'flex')).toMatch(/^1(\s|$)/)
+    // flex 子项默认不缩：必须 min-width:0 + 省略号，5 等分才不会撑破整行。
+    expect(prop(ruleBody(css, '.group-card'), 'min-width')).toBe('0')
+    expect(prop(ruleBody(css, '.group-card__name'), 'text-overflow')).toBe('ellipsis')
+    expect(prop(ruleBody(css, '.group-card__range'), 'text-overflow')).toBe('ellipsis')
+    // 卡内三行：组号 + 名称 + 灯珠区间。
+    expect(wxml).toMatch(/group-card__no[\s\S]{0,200}group-card__name[\s\S]{0,200}group-card__range/)
+    // 旧的药丸选择器、灯组弹板、以及上一版的纵向横条样式都已清理。
+    expect(wxml).not.toContain('onOpenGroupPicker')
+    expect(wxml).not.toContain('groupPickerOpen')
+    expect(wxml).not.toMatch(/pick-panel__title">选择灯组/)
+    expect(css).not.toContain('.group-select')
+    expect(css).not.toContain('.pick-grid--groups')
+    expect(css).not.toContain('.group-list')
+    expect(css).not.toContain('.group-card__mark')
+    expect(css).not.toContain('.group-card__dot')
+    // 更早的两轮重构留下的东西也别回来。
     expect(wxml).not.toContain('mode="selector"')
-    expect(wxml).not.toContain('group-select__picker')
     expect(css).not.toContain('.effect-panel')
     expect(css).not.toContain('.effect-card')
-    // 5 个灯组单行铺开，不成两行。
-    expect(prop(ruleBody(css, '.pick-grid--groups'), 'grid-template-columns')).toBe('repeat(5, 1fr)')
+    // 灯效面板仍在（只删灯组那一个面板）。
+    expect(wxml).toMatch(/pick-panel__title">选择灯效/)
+  })
+
+  test('配置弹窗灯组方块：显示灯珠起始序号，满 5 组时添加块不渲染', () => {
+    // 方块列表在弹窗内（切换/新增/删除都在这里，引脚页只管切组）。
+    expect(wxml).toContain('class="group-tiles"')
+    expect(wxml).toMatch(/class="group-tile[^"]*"\s+data-group="\{\{gi\}\}"\s+bindtap="onPickGroup"/)
+    const tile = ruleBody(css, '.group-tile')
+    expect(prop(tile, 'border-radius')).not.toBe('') // 圆角
+    expect(prop(tile, 'height')).not.toBe('') // 方块有明确高度
+    // 方块里三行：组号 + 灯珠起始序号 + 颗数（长名称放不下，归下方输入框）。
+    expect(wxml).toMatch(/group-tile__no[\s\S]{0,300}group-tile__leds[\s\S]{0,200}group-tile__count/)
+    expect(wxml).toMatch(/group-tile__leds[^>]*>\{\{grp\.ledStart === 255 \? '未选' : '起 ' \+ grp\.ledStart\}\}/)
+    // 新增块：虚线 + 加号；满 5 组时整个块 wx:if 掉（不留禁用态。
+    expect(wxml).toMatch(/group-tile--add[\s\S]{0,200}onAddGroup/)
+    expect(wxml).toMatch(/wx:if="\{\{groups\.length < groupsPerPinMax\}\}"[\s\S]{0,200}group-tile--add/)
+    expect(wxml).toMatch(/group-tile__plus">＋/)
+    expect(prop(ruleBody(css, '.group-tile--add'), 'border')).toMatch(/dashed/)
+    expect(wxml).not.toContain('group-tile--add-off')
+    expect(css).not.toContain('.group-tile--add-off')
+    // 删除钮：只有当前组且不止一组时出现，catchtap 拦住冒泡（删的时候不会先切组）。
+    expect(wxml).toMatch(/groups\.length > 1 && activeGroup === gi[\s\S]{0,300}catchtap="onDeleteGroup"/)
+    // 引脚页那套横条样式不要混进弹窗（反之亦然）。
+    expect(css).not.toContain('.group-grid')
   })
 
   test('点击只描边高亮，不给内圈染底（否则进度弧 + 染盘会被读成扇形）', () => {

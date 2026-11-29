@@ -11,7 +11,7 @@ Single-context glossary for `bt-model-light`. Terms here are the canonical vocab
 | 灯珠 (LED) | One WS2812B pixel, addressed by RGB (3 bytes). | "灯点","像素点" |
 | 灯带 (Strip) | The WS2812B chain attached to one pin. | "灯条" |
 | 灯带开关 (Pin power) | 引脚级开关（`pin.power`）：关 = 配置下发时该引脚不带灯组（`group_count=0`）→ 固件清空该灯带；开 = 正常播放。灯组配置始终保留在 Storage（ADR-0028）。 | "电源开关","总开关" |
-| 灯组 (LightGroup) | A configured range on one pin's strip with up to 5 steps. | "灯段","灯区" |
+| 灯组 (LightGroup) | A configured range on one pin's strip with up to 5 steps. A pin has 1 group by default; add/remove up to 5 in the group config dialog. | "灯段","灯区" |
 | 灯珠区间 (LED range) | Inclusive `[start, end]` indices into a pin's strip, 0-based. | "灯珠段" |
 | 步骤 (Step) | One playback state of a light group: duration, transition, loop mode, 1–2 layers. | "帧"（UI 文案作"阶段"，见引脚配置详情页） |
 | 图层 (Layer) | An effect layer bound to a fixed slot: 0 = background, 1 = effect. | "层" |
@@ -57,7 +57,7 @@ Single-context glossary for `bt-model-light`. Terms here are the canonical vocab
 |---|---|---|
 | 首页 (Home) | The device detail page shown on the "设备" tab; current/last device. | "设备详情页" |
 | 设备列表页 (Device list page) | Scan/connect/switch/add entry page, reached from home top-left title. | "设备管理" |
-| 引脚配置详情页 (Pin detail page) | Per-pin page: pin switch + group dropdown + LED range + step/layer editor. | "灯组编辑页" |
+| 引脚配置详情页 (Pin detail page) | Per-pin page: pin switch + group cards + LED range + step/layer editor. | "灯组编辑页" |
 | 我的 (Mine) | Bottom-nav second tab; now the 用户配置页. | "设置页" |
 | 用户配置页 (Profile page) | `pages/profile`：底部第二 Tab 内容 = 账号卡（微信登录/头像/昵称）+ 数据卡（设备数/云端同步）+ 设置 + 设备固件升级 + 关于 + 帮助。取代原「我的」页（ADR-0035）。 | "我的页","个人中心" |
 | 灯组编辑 (Group editor) | The in-page editing area under the selected group on the pin detail page. | — |

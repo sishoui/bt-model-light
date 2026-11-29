@@ -96,8 +96,8 @@ describe('pin-detail 页（#27）', () => {
     const page = load(0)
     expect(page.data.pinName).toBe('客厅灯带')
     expect(page.data.power).toBe(true)
-    // 已存 1 个灯组：原样保留为第 1 个，其余补默认灯组，共 5 个。
-    expect(page.data.groups).toHaveLength(5)
+    // 已存几个灯组就加载几个：这里只有 1 个，不再补齐到上限的 5 个。
+    expect(page.data.groups).toHaveLength(1)
     const g = page.data.groups[0]
     expect(g.name).toBe('流水')
     expect(g.ledStart).toBe(2)
@@ -111,33 +111,28 @@ describe('pin-detail 页（#27）', () => {
     expect(layer.effect).toBe(EFF.SOLID)
     expect(fieldOf(layer, 'color').value).toEqual([1, 2, 3])
     expect(fieldOf(layer, 'brightness').value).toBe(200)
-    // 补齐的默认灯组：灯组 2..5 为默认空态（255 哨兵）。
-    expect(page.data.groups[1].name).toBe('灯组 2')
-    expect(page.data.groups[4].name).toBe('灯组 5')
-    expect(page.data.groups[1].ledStart).toBe(0xff)
-    expect(page.data.groups[1].ledEnd).toBe(0xff)
     expect(page.data.syncState).toBe('idle')
   })
 
-  test('无配置：默认 5 灯组 / 1 步骤 / 背景槽常亮 + 动效槽空', () => {
+  test('无配置：默认 1 个灯组 / 1 步骤 / 背景槽常亮 + 动效槽空', () => {
     const page = load(0)
     expect(page.data.pinName).toBe('引脚 1')
-    expect(page.data.groups).toHaveLength(5)
-    for (let i = 0; i < 5; i++) {
-      expect(page.data.groups[i].name).toBe(`灯组 ${i + 1}`)
-      expect(page.data.groups[i].steps).toHaveLength(1)
-      // 固定两格：背景槽默认常亮，动效槽留空。
-      const layers = page.data.groups[i].steps[0].layers
-      expect(layers).toHaveLength(2)
-      expect(layers[0].empty).toBe(false)
-      expect(layers[0].effect).toBe(EFF.SOLID)
-      expect(layers[0].role).toBe('背景')
-      expect(layers[1].empty).toBe(true)
-      expect(layers[1].role).toBe('动效')
-      // 默认空态：255 哨兵（未选灯珠）。
-      expect(page.data.groups[i].ledStart).toBe(0xff)
-      expect(page.data.groups[i].ledEnd).toBe(0xff)
-    }
+    // 灯组默认只建 1 个，其余由配置弹窗里的「＋」按需添加。
+    expect(page.data.groups).toHaveLength(1)
+    expect(page.data.groupsPerPinMax).toBe(5)
+    expect(page.data.groups[0].name).toBe('灯组 1')
+    expect(page.data.groups[0].steps).toHaveLength(1)
+    // 固定两格：背景槽默认常亮，动效槽留空。
+    const layers = page.data.groups[0].steps[0].layers
+    expect(layers).toHaveLength(2)
+    expect(layers[0].empty).toBe(false)
+    expect(layers[0].effect).toBe(EFF.SOLID)
+    expect(layers[0].role).toBe('背景')
+    expect(layers[1].empty).toBe(true)
+    expect(layers[1].role).toBe('动效')
+    // 默认空态：255 哨兵（未选灯珠）。
+    expect(page.data.groups[0].ledStart).toBe(0xff)
+    expect(page.data.groups[0].ledEnd).toBe(0xff)
     expect(page.data.activeGroup).toBe(0)
     expect(litCount(page)).toBe(0) // 默认全空
     // 首次配置的引脚灯带开关默认开（ADR-0028：只有显式关才不下发灯组）。
@@ -202,7 +197,7 @@ describe('pin-detail 页（#27）', () => {
     expect(client.sendCmd).not.toHaveBeenCalled()
   })
 
-  test('灯组磁贴面板：onPickGroup 切换 activeGroup 并重建灯珠网格', () => {
+  test('灯组卡片：onPickGroup 切换 activeGroup 并重建灯珠网格', () => {
     saveDeviceConfig(dev.id, {
       version: 1,
       pins: [
@@ -235,29 +230,87 @@ describe('pin-detail 页（#27）', () => {
     expect(page.data.activeGroup).toBe(1)
   })
 
-  // 灯组选择：与灯效面板同款底部磁贴面板（不再用原生 picker 滚轮）。
-  test('灯组药丸：点开磁贴面板、选中后收起并切组，点同一组不重复切', () => {
+  // 灯组平铺：每个灯组一张满宽横条常驻页面，点条直接切组（不再有药丸 + 底部磁贴面板）。
+  test('灯组卡片：点卡直接切组，点同一组是空操作，无面板开关态', () => {
     const page = load(0)
-    expect(page.data.groupPickerOpen).toBe(false)
-    page.onOpenGroupPicker()
-    expect(page.data.groupPickerOpen).toBe(true)
-    // 面板列出全部 5 个灯组（名称 + 灯珠区间由 groups 直接驱动）。
+    expect(page.data.groupPickerOpen).toBeUndefined() // 面板开关态已随药丸一起移除
+    expect(page.data.groups).toHaveLength(1)
+    // 加一组后再切：activeGroup 跟上，没有中间面板态。
+    page.onAddGroup()
+    expect(page.data.groups).toHaveLength(2)
+    page.onPickGroup({ currentTarget: { dataset: { group: 0 } } })
+    expect(page.data.activeGroup).toBe(0)
+    // 再点当前组：不动配置、不触发同步。
+    const state = page.data.syncState
+    page.onPickGroup({ currentTarget: { dataset: { group: 0 } } })
+    expect(page.data.activeGroup).toBe(0)
+    expect(page.data.syncState).toBe(state)
+  })
+
+  test('新增灯组：追加到末尾并切过去，上限 5 个，名字不撞已有的', () => {
+    const page = load(0)
+    expect(page.data.groups).toHaveLength(1)
+    page.onAddGroup()
+    expect(page.data.groups).toHaveLength(2)
+    expect(page.data.groups[1].name).toBe('灯组 2')
+    // 新组直接成为当前组——加完就能接着配灯珠范围。
+    expect(page.data.activeGroup).toBe(1)
+    expect(page.data.groups[1].steps).toHaveLength(1)
+    // 加满 5 个后再加：拒绝并给提示。
+    page.onAddGroup()
+    page.onAddGroup()
+    page.onAddGroup()
     expect(page.data.groups).toHaveLength(5)
-    // 选中第 2 组：面板收起 + activeGroup 跟上。
-    page.onPickGroup({ currentTarget: { dataset: { group: 1 } } })
-    expect(page.data.groupPickerOpen).toBe(false)
-    expect(page.data.activeGroup).toBe(1)
-    // 再选当前组：面板收起但配置不动、不触发同步。
-    page.onOpenGroupPicker()
-    page.onPickGroup({ currentTarget: { dataset: { group: 1 } } })
-    expect(page.data.groupPickerOpen).toBe(false)
-    expect(page.data.activeGroup).toBe(1)
-    expect(page.data.syncState).toBe('idle')
-    // 关闭按钮只收面板，不切组。
-    page.onOpenGroupPicker()
-    page.onCloseGroupPicker()
-    expect(page.data.groupPickerOpen).toBe(false)
-    expect(page.data.activeGroup).toBe(1)
+    page.onAddGroup()
+    expect(page.data.groups).toHaveLength(5)
+    expect(wx.showToast).toHaveBeenCalled()
+    // 删掉中间一组再加：名字取回空缺的序号，不同名。
+    page.onDeleteGroup({ currentTarget: { dataset: { group: 1 } } })
+    expect(page.data.groups).toHaveLength(4)
+    page.onAddGroup()
+    const names = page.data.groups.map((g) => g.name)
+    expect(new Set(names).size).toBe(names.length)
+    expect(names).toContain('灯组 2')
+  })
+
+  test('删除灯组：至少留一个，删当前组后下标不越界', () => {
+    const page = load(0)
+    // 只剩 1 组：拒绝删除。
+    page.onDeleteGroup({ currentTarget: { dataset: { group: 0 } } })
+    expect(page.data.groups).toHaveLength(1)
+    expect(wx.showToast).toHaveBeenCalled()
+
+    page.onAddGroup() // 2 组，activeGroup = 1
+    page.onGroupNameInput({ currentTarget: { dataset: { index: 0 } }, detail: { value: 'A' } })
+    page.onGroupNameInput({ currentTarget: { dataset: { index: 1 } }, detail: { value: 'B' } })
+    // 删当前组（下标 1）：剩下 1 组，activeGroup 收敛到 0。
+    page.onDeleteGroup({ currentTarget: { dataset: { group: 1 } } })
+    expect(page.data.groups.map((g) => g.name)).toEqual(['A'])
+    expect(page.data.activeGroup).toBe(0)
+    // 删的是当前组前面的组：当前组跟着前移，仍指向同一组。
+    page.onAddGroup() // [A, 灯组 2]，active = 1
+    page.onAddGroup() // [A, 灯组 2, 灯组 3]，active = 2
+    page.onGroupNameInput({ currentTarget: { dataset: { index: 2 } }, detail: { value: 'C' } })
+    page.onDeleteGroup({ currentTarget: { dataset: { group: 0 } } })
+    // 「A」被删后空出序号 1，但 nextGroupName 已经用过 灯组 2 / 灯组 3，
+    // 这里只断言"剩下的组与当前组仍指同一组"。
+    expect(page.data.groups).toHaveLength(2)
+    expect(page.data.groups[page.data.activeGroup].name).toBe('C')
+  })
+
+  test('增删灯组后：灯珠网格与落盘跟着重建', () => {
+    const page = load(0)
+    page.onAddGroup()
+    // 新组是空态（255 哨兵）→ 网格全空。
+    expect(litCount(page)).toBe(0)
+    expect(page.data.ledCells).toHaveLength(page.data.ledCount)
+    // 落盘：2 个灯组都写进 Storage。
+    const saved = getDeviceConfig(dev.id)
+    expect(saved.pins.find((p) => p.pin === 0).groups).toHaveLength(2)
+    // 删一组后落盘同步减少。
+    page.onDeleteGroup({ currentTarget: { dataset: { group: 1 } } })
+    const after = getDeviceConfig(dev.id)
+    expect(after.pins.find((p) => p.pin === 0).groups).toHaveLength(1)
   })
 
   test('重命名灯组：输入即改 name 并落盘（修改即推送）', () => {
@@ -268,9 +321,11 @@ describe('pin-detail 页（#27）', () => {
     expect(saved.pins.find((p) => p.pin === 0).groups[0].name).toBe('彩虹带')
   })
 
-  test('「配置」按钮：打开当前组配置弹窗，关闭后复位', () => {
+  test('「配置」按钮：打开灯组配置弹窗，关闭后复位', () => {
     const page = load(0)
     expect(page.data.groupConfigOpen).toBe(false)
+    page.onAddGroup()
+    page.onAddGroup()
     page.onPickGroup({ currentTarget: { dataset: { group: 2 } } })
     page.onOpenGroupConfig()
     expect(page.data.groupConfigOpen).toBe(true)
@@ -856,6 +911,8 @@ describe('pin-detail 页（#27）', () => {
     page.onDeleteStep({ currentTarget: { dataset: { si: 1 } } })
     expect(page.data.gauge).toBeNull()
 
+    page.onAddGroup() // 切组需要第二组存在（新增后当前组就是它）
+    page.onPickGroup({ currentTarget: { dataset: { group: 0 } } }) // 回到第一组再开轴
     page.onToggleGauge({ currentTarget: { dataset: { si: 0, kind: 'duration' } } })
     page.onPickGroup({ currentTarget: { dataset: { group: 1 } } })
     expect(page.data.gauge).toBeNull()
@@ -1172,7 +1229,8 @@ describe('pin-detail 页（#27）', () => {
     expect(cmd1).toBe(CMD.WRITE_CONFIG)
     expect(cmd2).toBe(CMD.APPLY)
     const decoded = decodeConfigBlob(Uint8Array.from(blob))
-    expect(decoded.pins.find((p) => p.pin === 0).groups).toHaveLength(5)
+    // 默认 1 个灯组：blob 里就是 1 组（不再是补齐到上限的 5 组）。
+    expect(decoded.pins.find((p) => p.pin === 0).groups).toHaveLength(1)
     expect(page.data.syncState).toBe('synced')
     jest.useRealTimers()
   })
@@ -1391,9 +1449,13 @@ describe('pin-detail 页（#27）', () => {
     const page = load(0)
     page.onAddStep() // 组 0 变 2 阶段
     expect(page.data.stepAxis).toHaveLength(2)
-    page.onPickGroup({ currentTarget: { dataset: { group: 1 } } }) // 组 1 仍是默认 1 阶段
+    page.onAddGroup() // 新组只有默认 1 阶段，并已成为当前组
     expect(page.data.stepAxis).toHaveLength(1)
-    expect(page.data.stepsTotal).toBe(5)
+    // 切回组 0：2 阶段的时间轴回来。
+    page.onPickGroup({ currentTarget: { dataset: { group: 0 } } })
+    expect(page.data.stepAxis).toHaveLength(2)
+    // 组 0 总时长 10s（两段各 5s）。
+    expect(page.data.stepsTotal).toBe(10)
   })
 
   test('渐变色带：彩虹有渐变、常亮无', () => {

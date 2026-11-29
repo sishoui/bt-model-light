@@ -276,74 +276,128 @@
   text-shadow: 0 2rpx 10rpx rgba(0, 0, 0, 0.45);
 }
 
-/* 灯组选择：药丸容器内嵌 picker + 配置按钮。图下独立一行，左右 32rpx。 */
-.group-select {
+/* ===== 灯组：标题行 + 同一行等分撑满的卡片 =====
+   所有灯组排在一行、等分屏宽：1 个占满整行，5 个各占 1/5，中间不留空槽。
+   切成 flex + flex:1 而不是 grid 固定 5 列——灯组数会随增删变化，
+   固定列数会在只有 1 组时把卡挤在左边一小格。
+   卡内是序号 + 名称 + 灯珠区间三行，当前组 accent 描边 + tint 底。 */
+.group-head {
   display: flex;
   align-items: center;
-  gap: 12rpx;
-  margin: 24rpx 32rpx 0;
+  margin: 32rpx 32rpx 0;
 }
 
-.group-select__value {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  align-items: center;
-  height: 96rpx;
-  padding: 0 24rpx;
-  border-radius: var(--bt-radius-pill);
-  background: var(--bt-color-bg-input);
-  box-sizing: border-box;
-  transition: background-color var(--bt-dur) var(--bt-ease-out);
-}
-
-.group-select__value:active {
-  background: var(--bt-color-gray-5);
-}
-
-.group-select__text {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  justify-content: center;
-}
-
-.group-select__name {
-  overflow: hidden;
+.group-head__title {
   color: var(--bt-color-label);
   font-size: 30rpx;
   line-height: 40rpx;
   font-weight: 600;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
-.group-select__range {
+/* 组数：弱化小字，让「还能再加几组」不用进弹窗才看得到 */
+.group-head__count {
+  flex: 1;
+  margin-left: 12rpx;
   color: var(--bt-color-label-tertiary);
   font-size: 22rpx;
   line-height: 30rpx;
 }
 
-.group-select__arrow {
+/* 「配置」：增删灯组 + 改当前组名称/灯珠范围。tint 胶囊 */
+.group-head__config {
   flex: 0 0 auto;
-  margin-left: 12rpx;
-  color: var(--bt-color-label-tertiary);
-  font-size: 18rpx;
-  line-height: 28rpx;
-}
-
-.group-select__config {
-  flex: 0 0 auto;
-  height: 96rpx;
-  padding: 0 32rpx;
+  height: 56rpx;
+  padding: 0 28rpx;
   border-radius: var(--bt-radius-pill);
   background: var(--bt-color-accent-soft);
   color: var(--bt-color-accent);
-  font-size: 28rpx;
-  line-height: 96rpx;
+  font-size: 24rpx;
+  line-height: 56rpx;
   font-weight: 600;
+}
+
+/* 一行等分：每张卡 flex:1，1 张就吃满整行，5 张各占 1/5 */
+.group-row {
+  display: flex;
+  align-items: stretch;
+  gap: 12rpx;
+  margin: 12rpx 32rpx 0;
+}
+
+/* 灯组卡：序号 + 名称 + 灯珠区间纵向三行，内容居中。
+   min-width: 0 让卡能被 5 等分压缩（flex 子项默认不吃缩），
+   名称/区间再靠 ellipsis 收尾，长名不撑破整行。 */
+.group-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  flex: 1;
+  min-width: 0;
+  gap: 2rpx;
+  padding: 14rpx 8rpx;
+  border-radius: var(--bt-radius-inner);
+  background: var(--bt-color-bg-elevated);
+  box-shadow: var(--bt-shadow-card);
   box-sizing: border-box;
+  /* 切组时只有两张卡换态：底色/描边过渡，避免一帧变框 */
+  transition: background-color var(--bt-dur) var(--bt-ease-out),
+    box-shadow var(--bt-dur) var(--bt-ease-out);
+}
+
+/* 当前组：品牌色描边 + tint 底（与灯效面板的选中磁贴同一语汇）。
+   阴影要连卡片那层一起留着——只写 inset 会把卡"压平"，整行不在同一平面。 */
+.group-card--on {
+  background: var(--bt-color-accent-soft);
+  box-shadow: inset 0 0 0 2rpx var(--bt-color-accent), var(--bt-shadow-card);
+}
+
+/* 序号：与时间轴卡头的序号胶囊同语汇（小圆 + 数字），一眼对上正在编的是哪组 */
+.group-card__no {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  width: 32rpx;
+  height: 32rpx;
+  border-radius: 50%;
+  background: var(--bt-color-bg-input);
+  color: var(--bt-color-label-secondary);
+  font-size: 20rpx;
+  line-height: 1;
+  font-weight: 600;
+  transition: background-color var(--bt-dur) var(--bt-ease-out),
+    color var(--bt-dur) var(--bt-ease-out);
+}
+
+.group-card--on .group-card__no {
+  background: var(--bt-color-accent);
+  color: #ffffff;
+}
+
+.group-card__name {
+  overflow: hidden;
+  max-width: 100%;
+  color: var(--bt-color-label);
+  font-size: 24rpx;
+  line-height: 32rpx;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.group-card--on .group-card__name {
+  color: var(--bt-color-accent);
+}
+
+.group-card__range {
+  overflow: hidden;
+  max-width: 100%;
+  color: var(--bt-color-label-tertiary);
+  font-size: 18rpx;
+  line-height: 26rpx;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 /* ===== 通用行：标签 + 控件 ===== */
@@ -1491,6 +1545,105 @@
   margin-bottom: 8rpx;
 }
 
+/* ===== 弹窗里的灯组方块（切换 / 新增 / 删除都在这一排） =====
+   圆角方块而不是横条：弹窗宽度有限，方块能在同一行放下 5 个组 + 添加钮，
+   一眼看到"总共几组、当前是哪一组"。方块里只放序号与灯珠颗数——
+   长名称放不下，名称归下方输入框。 */
+.group-tiles {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16rpx;
+  margin: 8rpx 0 16rpx;
+}
+
+/* 方块本体：圆角方块，纵向居中放组号 + 灯珠起始 + 颗数三行。
+   flex:1 让它跟引脚页那排一样等分撑满——5 个方块 + 添加块正好铺满一行。 */
+.group-tile {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  flex: 1;
+  gap: 2rpx;
+  min-width: 0;
+  height: 108rpx;
+  border-radius: var(--bt-radius-inner);
+  background: var(--bt-color-bg-sunken);
+  box-sizing: border-box;
+  transition: background-color var(--bt-dur) var(--bt-ease-out),
+    box-shadow var(--bt-dur) var(--bt-ease-out),
+    opacity var(--bt-dur) var(--bt-ease-out);
+}
+
+/* 当前编辑的灯组：tint 底 + 品牌色描边 */
+.group-tile--on {
+  background: var(--bt-color-accent-soft);
+  box-shadow: inset 0 0 0 2rpx var(--bt-color-accent);
+}
+
+.group-tile__no {
+  color: var(--bt-color-label);
+  font-size: 28rpx;
+  line-height: 34rpx;
+  font-weight: 600;
+}
+
+.group-tile--on .group-tile__no {
+  color: var(--bt-color-accent);
+}
+
+/* 灯珠起始序号：删掉中间一组后，光看组号分不清对应哪段灯带，所以必须露出来 */
+.group-tile__leds {
+  color: var(--bt-color-label-secondary);
+  font-size: 18rpx;
+  line-height: 24rpx;
+}
+
+.group-tile--on .group-tile__leds {
+  color: var(--bt-color-accent);
+}
+
+/* 灯珠颗数：覆盖了几颗（未配 = 0 颗） */
+.group-tile__count {
+  color: var(--bt-color-label-tertiary);
+  font-size: 18rpx;
+  line-height: 24rpx;
+}
+
+/* 删除钮：挂在方块右上角外侧一点，不占方块内部空间。
+   只有当前组显示——删的永远是"正在配的这组"，误删风险最低。 */
+.group-tile__del {
+  position: absolute;
+  top: -10rpx;
+  right: -10rpx;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 36rpx;
+  height: 36rpx;
+  border-radius: 50%;
+  background: var(--bt-color-danger);
+  color: #ffffff;
+  font-size: 18rpx;
+  line-height: 1;
+  box-shadow: var(--bt-shadow-card);
+}
+
+/* 新增：虚线圆角方块 + 中间加号（与阶段「＋」同一语汇，但这里是方块） */
+.group-tile--add {
+  border: 2rpx dashed var(--bt-color-accent-soft-2);
+  background: transparent;
+  color: var(--bt-color-accent);
+}
+
+.group-tile__plus {
+  color: var(--bt-color-accent);
+  font-size: 40rpx;
+  line-height: 1;
+  font-weight: 300;
+}
+
 .group-config-title {
   color: var(--bt-color-label);
   font-size: 32rpx;
@@ -1726,16 +1879,11 @@
   line-height: 1;
 }
 
-/* 磁贴网格：默认 4 列（灯效 8 种 = 4×2） */
+/* 磁贴网格：4 列（灯效 8 种 = 4×2） */
 .pick-grid {
   display: grid;
   grid-template-columns: repeat(4, 1fr);
   gap: 16rpx;
-}
-
-/* 灯组只有 5 个：单行 5 列，名称不被挤成两行 */
-.pick-grid--groups {
-  grid-template-columns: repeat(5, 1fr);
 }
 
 /* 磁贴被选中时：底色 + 描边过渡，别一帧变框 */
@@ -1795,17 +1943,6 @@
 .pick-card--on .pick-card__name {
   color: var(--bt-color-accent);
   font-weight: 600;
-}
-
-/* 灯组卡副标题：灯珠区间 */
-.pick-card__sub {
-  overflow: hidden;
-  max-width: 100%;
-  color: var(--bt-color-label-tertiary);
-  font-size: 18rpx;
-  line-height: 26rpx;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 /* ===== 灯效图标（纯 CSS，在 --ico-size 方框内作图，图标随容器缩放） =====

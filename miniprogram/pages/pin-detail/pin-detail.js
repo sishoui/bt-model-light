@@ -1,6 +1,6 @@
 // 引脚配置详情页（ADR-0027 / #27 / T7）。
 //
-// 结构：顶部（图片/名称/开关）+ 灯组选择（药丸 picker，右侧「配置」改名称/灯珠范围）
+// 结构：顶部（图片/名称/开关）+ 灯组平铺卡片（5 张，点卡直接切组；「配置」改名称/灯珠范围）
 // + 竖向时间轴（左轴圆点管时长，右侧每段一张卡片）。阶段卡片里图层纵向排列，
 // 每个可调数字参数是一个细边圆环控件：环长与环下数值都按量程显示成 1-100%，
 // 点一下在该图层卡片内展开一行数字轴，拖动实时改值（环同步走），松手才下发；
@@ -376,6 +376,17 @@ function defaultGroup(name) {
   return { gid: uid(), name: name || '灯组 1', ledStart: 0xff, ledEnd: 0xff, steps: [defaultStep(0)] }
 }
 
+// 新灯组的名字：灯组 N，N 取"下一个没被占用的序号"。
+// 用占位检测而不是 groups.length + 1——删掉中间一组再添加时不会撞名（不会出现两个「灯组 2」）。
+function nextGroupName(groups) {
+  const used = new Set((groups || []).map((g) => g && g.name))
+  for (let i = 1; i <= LIMITS.groupsPerPinMax; i++) {
+    const name = `灯组 ${i}`
+    if (!used.has(name)) return name
+  }
+  return `灯组 ${(groups || []).length + 1}`
+}
+
 // ---- 灯珠拖选几何（#31） ----------------------------------------------------
 // 长按激活阈值：ms。短触（点击）不触发拖选，避免误改配置。
 const LONG_PRESS_MS = 1000
@@ -479,7 +490,7 @@ Page({
     bannerTop: 0, // 模拟提示条挂在胶囊下沿之下（px）
     // 模拟模式标志（onLoad 设置，用于显示提示）。
     simMode: false,
-    // 灯组 Tab（固定 5 个，无新增/删除；tab 上小字显示灯珠区间）
+    // 灯组（默认 1 个，最多 groupsPerPinMax）：引脚页平铺横条卡，增删在配置弹窗里。
     groups: [], // VM 数组
     activeGroup: 0,
     // 灯珠拖选（#31）：dragging 拖拽中，dragRange [min,max] 实时渲染。
@@ -487,9 +498,7 @@ Page({
     dragRange: null,
     inCancelZone: false,
     ledCells: [], // [{ i, state }] 渲染用（state: empty/selected/occupied/drag-*）
-    // 灯组磁贴面板（点顶部灯组药丸打开）：与灯效面板同款底部弹板。
-    groupPickerOpen: false,
-    // 灯组配置弹窗（长按灯组 Tab 打开）：名称 + 灯珠范围拖选内嵌其中。
+    // 灯组配置弹窗（点灯组标题行「配置」打开）：名称 + 灯珠范围拖选内嵌其中。
     groupConfigOpen: false,
     // 竖向时间轴左轴的派生数据：每段起始时刻(s) / 节点环色 / 是否两格都空。
     stepAxis: [],
@@ -593,12 +602,12 @@ Page({
       const pins = (cfg && Array.isArray(cfg.pins) ? cfg.pins : []).filter((p) => p && p.pin === pin)
       pinEntry = pins.length ? pins[0] : null
     }
-    // 灯组固定 5 个：已存配置原样保留，不足用默认灯组补齐（旧配置只存了 1 组也能显示 5 tab）。
+    // 灯组数量由配置决定：默认 1 个，可在配置弹窗里增删（上限 LIMITS.groupsPerPinMax）。
+    // 老配置里的灯组原样保留；完全没有配置时建 1 个默认灯组，页面不会空掉。
     const saved = pinEntry && Array.isArray(pinEntry.groups) ? pinEntry.groups : []
-    const groups = []
-    for (let i = 0; i < LIMITS.groupsPerPinMax; i++) {
-      groups.push(saved[i] ? groupToVM(saved[i], i) : defaultGroup(`灯组 ${i + 1}`))
-    }
+    const groups = saved.length
+      ? saved.slice(0, LIMITS.groupsPerPinMax).map((g, i) => groupToVM(g, i))
+      : [defaultGroup('灯组 1')]
 
     this.setData({
       deviceId: this._deviceId,
@@ -960,7 +969,7 @@ Page({
     this._markDirty({ immediate: true })
   },
 
-  // ---- 灯组选择（固定 5 个，无新增/删除；下拉框内显示灯珠区间） ---------------
+  // ---- 灯组（默认 1 个，增删都在配置弹窗里；卡片上显示灯珠区间） ----------------
 
   // 切到指定灯组：重置阶段选中/图层弹窗/拖选态，重建灯珠网格与气泡箭头。
   _activateGroup(index) {
@@ -972,25 +981,14 @@ Page({
     this._refreshStepAxis()
   },
 
-  // 点灯组药丸：打开灯组磁贴面板（与灯效面板同款底部弹板）。
-  onOpenGroupPicker() {
-    if (!this.data.groups.length) return
-    this.setData({ groupPickerOpen: true })
-    if (wx.vibrateShort) wx.vibrateShort({ type: 'light' })
-  },
-
-  onCloseGroupPicker() {
-    this.setData({ groupPickerOpen: false })
-  },
-
-  // 磁贴面板里选一个灯组：面板收起后切组（重建灯珠网格与时间轴）。
+  // 点灯组卡片：直接切组（重建灯珠网格与时间轴）。灯组都平铺着，
+  // 没有面板要收，所以点当前组就是无害的空操作。
   onPickGroup(e) {
     const index = Number(e.currentTarget.dataset.group)
-    this.setData({ groupPickerOpen: false })
     this._activateGroup(index)
   },
 
-  // 打开当前组配置弹窗（名称 + 灯珠范围拖选内嵌，修改即推送）。
+  // 打开当前组配置弹窗（灯组方块 + 名称 + 灯珠范围拖选内嵌，修改即推送）。
   onOpenGroupConfig() {
     this.setData({ groupConfigOpen: true, dragging: false, dragRange: null, inCancelZone: false })
     this.setData({ ledCells: this._buildLedCells(this.data.groups[this.data.activeGroup], this.data.ledCount, this._computeOccupied(this.data.activeGroup), null) })
@@ -1000,6 +998,51 @@ Page({
   // 关闭灯组配置弹窗。
   onCloseGroupConfig() {
     this.setData({ groupConfigOpen: false })
+  },
+
+  // 弹窗里加一个灯组：编号取"下一个没被占用的序号"，名字按它生成。
+  // 新组追加在末尾并直接切过去——加完就能接着配灯珠范围，不用再点一次。
+  onAddGroup() {
+    if (this.data.groups.length >= LIMITS.groupsPerPinMax) {
+      wx.showToast({ title: `最多 ${LIMITS.groupsPerPinMax} 个灯组`, icon: 'none' })
+      return
+    }
+    const groups = this.data.groups.concat(defaultGroup(nextGroupName(this.data.groups)))
+    // 当前组换成新组：旧组上开着的刻度轴必须收起，否则它会指向别的组的量。
+    this._clearGaugeTimer()
+    this.setData({ groups, activeGroup: groups.length - 1, gauge: null, gaugeClosing: null, dragging: false, dragRange: null, inCancelZone: false })
+    this.setData({ ledCells: this._buildLedCells(groups[groups.length - 1], this.data.ledCount, this._computeOccupied(groups.length - 1), null) })
+    this._refreshStepAxis()
+    this._markDirty()
+    if (wx.vibrateShort) wx.vibrateShort({ type: 'light' })
+  },
+
+  // 弹窗里删一个灯组：至少留一个（引脚至少要有一组灯效）。
+  // 删的非当前组时当前组下移一格；删的正是当前组则原地补位（末组收敛到最后一格）。
+  onDeleteGroup(e) {
+    const index = Number(e.currentTarget.dataset.group)
+    const groups = this.data.groups
+    if (!groups[index]) return
+    if (groups.length <= 1) {
+      wx.showToast({ title: '至少保留一个灯组', icon: 'none' })
+      return
+    }
+    const next = groups.filter((_, i) => i !== index)
+    // 删掉当前组时下标原地不动（末组则前移一格）；删的是前面的组，当前组跟着前移。
+    const activeGroup = clamp(index < this.data.activeGroup ? this.data.activeGroup - 1 : this.data.activeGroup, 0, next.length - 1)
+    this._clearGaugeTimer()
+    this.setData({
+      groups: next,
+      activeGroup,
+      gauge: null,
+      gaugeClosing: null,
+      dragging: false,
+      dragRange: null,
+      inCancelZone: false,
+    })
+    this.setData({ ledCells: this._buildLedCells(next[activeGroup], this.data.ledCount, this._computeOccupied(activeGroup), null) })
+    this._refreshStepAxis()
+    this._markDirty()
   },
 
   onGroupNameInput(e) {

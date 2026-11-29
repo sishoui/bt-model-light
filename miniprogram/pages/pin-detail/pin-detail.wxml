@@ -1,9 +1,10 @@
 <!-- 引脚配置详情页（ADR-0027 / #27 / T7；灯珠拖选 #31；design.md §7.3 工具页范式）。
-     顶部信息卡（图/名称/开关 + 药丸灯组选择）→ 竖向时间轴（左轴圆点管时长，
-     右侧每段一张卡片）。卡片里图层纵向排列：数值参数是细边圆环，环长与环下文字
-     都是 1-100% 的百分比；点环在该图层卡片内展开一行数字轴拖值（环同步走）。
-     枚举参数不占圆环，整行一排选项卡直接换档。卡头的灯效方块开磁贴面板换灯效。
-     列表顺序即播放顺序，段内 ↑↓ 调整先后。修改即推送（autoSync 防抖下发），无保存按钮。 -->
+     顶部信息卡（图/名称/开关）→ 灯组平铺卡片（标题行 + 5 张卡，点卡直接切组）
+     → 竖向时间轴（左轴圆点管时长，右侧每段一张卡片）。卡片里图层纵向排列：
+     数值参数是细边圆环，环长与环下文字都是 1-100% 的百分比；点环在该图层卡片内
+     展开一行数字轴拖值（环同步走）。枚举参数不占圆环，整行一排选项卡直接换档。
+     卡头的灯效方块开磁贴面板换灯效。列表顺序即播放顺序，段内 ↑↓ 调整先后。
+     修改即推送（autoSync 防抖下发），无保存按钮。 -->
 <view class="page">
   <!-- 模拟提示条：沉浸式下是页面第一个节点，挂在胶囊下沿之下（bannerTop），
        否则整条会被右上角胶囊压住。 -->
@@ -62,16 +63,29 @@
     </view>
   </view>
 
-  <!-- 灯组选择：药丸（左，占满，点它开灯组磁贴面板）+「配置」开名称/灯珠范围弹窗 -->
-  <view wx:if="{{groups.length}}" class="group-select">
-    <view class="group-select__value bt-pressable" bindtap="onOpenGroupPicker">
-      <view class="group-select__text">
-        <text class="group-select__name">{{groups[activeGroup].name}}</text>
-        <text class="group-select__range">{{groups[activeGroup].ledStart === 255 ? '未配置灯珠' : '灯珠 ' + groups[activeGroup].ledStart + '-' + groups[activeGroup].ledEnd}}</text>
-      </view>
-      <text class="group-select__arrow">▼</text>
+  <!-- 灯组：所有灯组排在同一行、等分撑满屏宽（1 个占满整行，5 个各占 1/5）。
+       卡里是序号 + 名称 + 灯珠区间，当前组高亮。点卡片直接切组；
+       「配置」开灯组配置弹窗（增删组、改名称/灯珠范围）。 -->
+  <view wx:if="{{groups.length}}" class="group-head">
+    <text class="group-head__title">灯组</text>
+    <text class="group-head__count">{{groups.length}}/{{groupsPerPinMax}}</text>
+    <view class="group-head__config bt-pressable" bindtap="onOpenGroupConfig">配置</view>
+  </view>
+  <view wx:if="{{groups.length}}" class="group-row">
+    <view
+      wx:for="{{groups}}"
+      wx:key="gid"
+      wx:for-item="grp"
+      wx:for-index="gi"
+      class="group-card {{activeGroup === gi ? 'group-card--on' : ''}} bt-pressable"
+      data-group="{{gi}}"
+      bindtap="onPickGroup"
+    >
+      <!-- 序号：与时间轴卡片「序号胶囊」同语汇，一眼对上下面正在编的是哪一组 -->
+      <text class="group-card__no">{{gi + 1}}</text>
+      <text class="group-card__name">{{grp.name}}</text>
+      <text class="group-card__range">{{grp.ledStart === 255 ? '未配置' : '灯珠 ' + grp.ledStart + '-' + grp.ledEnd}}</text>
     </view>
-    <view class="group-select__config bt-pressable" bindtap="onOpenGroupConfig">配置</view>
   </view>
 
   <!-- 灯珠范围拖选：长按 1s 激活刷选；被其他灯组占用的格灰显不可选；
@@ -349,32 +363,6 @@
 
   </block>
 
-  <!-- 底部磁贴面板（灯组 / 灯效两种选择共用同一套外壳：遮罩 + 底部弹板 + 标题 + 网格）：
-       灯组面板列 5 个灯组（名称 + 灯珠区间），灯效面板列 8 种灯效（方框图标 + 名称）。 -->
-  <view wx:if="{{groupPickerOpen}}" class="pick-mask" catchtouchmove="noop">
-    <view class="pick-backdrop" bindtap="onCloseGroupPicker"></view>
-    <view class="pick-panel">
-      <view class="pick-panel__head">
-        <text class="pick-panel__title">选择灯组</text>
-        <text class="pick-panel__close" bindtap="onCloseGroupPicker">✕</text>
-      </view>
-      <view class="pick-grid pick-grid--groups">
-        <view
-          wx:for="{{groups}}"
-          wx:key="gid"
-          wx:for-item="grp"
-          wx:for-index="gi"
-          class="pick-card bt-pressable {{activeGroup === gi ? 'pick-card--on' : ''}}"
-          data-group="{{gi}}"
-          bindtap="onPickGroup"
-        >
-          <text class="pick-card__name">{{grp.name}}</text>
-          <text class="pick-card__sub">{{grp.ledStart === 255 ? '未配置灯珠' : '灯珠 ' + grp.ledStart + '-' + grp.ledEnd}}</text>
-        </view>
-      </view>
-    </view>
-  </view>
-
   <!-- 灯效磁贴面板：8 种灯效按方框磁贴铺开（图标 + 名称），当前灯效高亮。
        点卡头的灯效方块打开；选一个即按 schema 重建该图层参数区（ADR-0018）。 -->
   <view wx:if="{{effectPickerOpen}}" class="pick-mask" catchtouchmove="noop">
@@ -448,15 +436,54 @@
     </view>
   </view>
 
-  <!-- 灯组配置弹窗（点灯组行的「配置」打开）：名称 + 灯珠范围拖选（第一层弹窗，无二级弹层）。
-       拖选激活后底部浮出取消区（fixed，微信语音取消样式），拖入松手回滚。 -->
+  <!-- 灯组配置弹窗（点灯组行的「配置」打开）。
+       第一层是灯组方块列表：圆角方块代表一个灯组（点它切过去配），虚线方块的「＋」
+       在末尾新增（满 5 个置灰）；当前组方块右上角挂删除钮（只剩 1 组时不给删）。
+       下面跟着当前组的名称 + 灯珠范围拖选。拖选激活后底部浮出取消区。 -->
   <view wx:if="{{groupConfigOpen}}" class="group-config-mask" catchtouchmove="noop">
     <view class="group-config-backdrop" bindtap="onCloseGroupConfig"></view>
     <view class="group-config-panel">
       <view class="group-config-head">
-        <text class="group-config-title">灯组 {{activeGroup + 1}} 配置</text>
+        <text class="group-config-title">灯组配置</text>
         <text class="group-config-close" bindtap="onCloseGroupConfig">✕</text>
       </view>
+
+      <!-- 灯组方块：一个方块一个灯组。方块里是组号 + 灯珠起始序号 + 颗数——
+           窄方块放不下长名称（名称在下方输入框里改），但"从第几颗起"必须看得到，
+           否则删掉中间一组后光看组号分不清对应哪段灯带。点方块切换当前编辑的灯组。 -->
+      <view class="group-tiles">
+        <view
+          wx:for="{{groups}}"
+          wx:key="gid"
+          wx:for-item="grp"
+          wx:for-index="gi"
+          class="group-tile bt-pressable {{activeGroup === gi ? 'group-tile--on' : ''}}"
+          data-group="{{gi}}"
+          bindtap="onPickGroup"
+        >
+          <text class="group-tile__no">{{gi + 1}}</text>
+          <text class="group-tile__leds">{{grp.ledStart === 255 ? '未选' : '起 ' + grp.ledStart}}</text>
+          <text class="group-tile__count">{{grp.ledStart === 255 ? '0 颗' : (grp.ledEnd - grp.ledStart + 1) + ' 颗'}}</text>
+          <!-- 删除：只有当前组且不止一组时出现。catchtap 拦住冒泡，删的时候不会先切组 -->
+          <view
+            wx:if="{{groups.length > 1 && activeGroup === gi}}"
+            class="group-tile__del bt-pressable"
+            data-group="{{gi}}"
+            catchtap="onDeleteGroup"
+          >✕</view>
+        </view>
+
+        <!-- 新增：虚线圆角方块 + 加号。满 groupsPerPinMax 时整个块不渲染
+             （禁用态还留着会让人以为"点不动是 bug"，直接不出现更干净）。 -->
+        <view
+          wx:if="{{groups.length < groupsPerPinMax}}"
+          class="group-tile group-tile--add bt-pressable"
+          bindtap="onAddGroup"
+        >
+          <text class="group-tile__plus">＋</text>
+        </view>
+      </view>
+
       <view class="row">
         <text class="row__label">名称</text>
         <input class="row__input" value="{{groups[activeGroup].name}}" data-index="{{activeGroup}}" bindinput="onGroupNameInput" />
