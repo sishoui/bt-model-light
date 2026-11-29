@@ -121,11 +121,13 @@
           <view
             wx:if="{{item.configured}}"
             class="pin-card__switch"
-            data-pin="{{item.pin}}"
             catchtap="noop"
             catchlongpress="noop"
           >
+            <!-- data-pin 必须绑在 switch 自己身上：bindchange 的 currentTarget 是它，
+                 绑在外层 view 上时 dataset 取不到（开关点了没反应）。 -->
             <switch
+              data-pin="{{item.pin}}"
               checked="{{item.power}}"
               disabled="{{!power}}"
               color="#0088FF"

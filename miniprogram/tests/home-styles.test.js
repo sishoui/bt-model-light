@@ -137,6 +137,18 @@ describe('home 页层叠与命中区约束', () => {
     expect(wxml).not.toMatch(/catchtap="onBrightnessTap"/)
   })
 
+  // 引脚卡的灯带开关：data-pin 必须与 bindchange 在**同一个节点**上。
+  // 小程序里 e.currentTarget 指的是绑事件的那个节点，不是父节点；一旦
+  // data-pin 被挪到外层包裹 view 上，处理函数读到的 dataset.pin 是 undefined，
+  // Number(undefined) → NaN → findIndex 恒为 -1 → 静默 return，表现就是
+  // 「开关点了没反应、也不报错」。这类错只靠 JS 单测抓不到（测试是自己构造
+  // 的 currentTarget），所以在这里对 WXML 的接线做断言。
+  test('引脚卡开关的 data-pin 绑在 switch 自己身上', () => {
+    const tag = wxml.match(/<switch\b[^>]*bindchange="onPinPowerChange"[^>]*\/?>/)
+    expect(tag).not.toBeNull()
+    expect(tag[0]).toMatch(/data-pin="\{\{item\.pin\}\}"/)
+  })
+
   // 沉浸式导航：设备图要顶到屏幕最上，代价是顶部层必须自己避让胶囊按钮。
   // 这两条一旦丢了，表现是「图顶部被状态栏盖住一截」或「设备名钻进胶囊底下」，
   // 都只在真机/模拟器的具体机型上才看得见，靠 CSS 断言守住。
