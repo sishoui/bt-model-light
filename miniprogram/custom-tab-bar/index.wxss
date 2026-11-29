@@ -1,14 +1,33 @@
-/* 悬浮 Dock（design.md §7.0）：毛玻璃胶囊 + 中央圆形 FAB。
+/* 悬浮 Dock（design.md §7.0）：毛玻璃胶囊，左右两个 Tab。
    整块用 left:50% + translateX 居中（不用 pointer-events 透传，避免真机差异）；
    页面用 .page--dock 留出底部空间，避免内容被压住。 */
+
+/* 自定义 tabBar 渲染在 page 元素之外，拿不到 app.wxss 里 page{} 上的 --bt-* 变量
+   （CSS 变量靠 DOM 继承传递，page 外的树继承不到）。不引入 token 的后果不是"偏透明"，
+   而是变量整体不存在：背景透明、圆角归零。
+   所以这里 import 共享 token 文件，并给根节点挂 .bt-tokens 接收它们。 */
+@import "../styles/tokens.wxss";
+
+/* 切 Tab 时 Dock 重新挂载，从下沿升上来。关键帧不能引用 app.wxss 的 bt-sheet-up
+   （组件外的 @keyframes 不参与本组件样式），这里自带一份。 */
+@keyframes bt-sheet-up {
+  from {
+    transform: translateY(100%);
+  }
+  to {
+    transform: translateY(0);
+  }
+}
+
 .dock-wrap {
   position: fixed;
   left: 50%;
   bottom: calc(20rpx + constant(safe-area-inset-bottom));
   bottom: calc(20rpx + env(safe-area-inset-bottom));
   z-index: 90;
-  width: 560rpx;
-  margin-left: -280rpx;
+  /* 只剩两个 Tab，按内容收紧（原先 560rpx 是按"两 Tab + 中央 FAB 凹位"算的） */
+  width: 400rpx;
+  margin-left: -200rpx;
   height: 112rpx;
   /* 切 Tab 时整块 Dock 会重新挂载：从下沿升上来，别一闪出现 */
   animation: bt-sheet-up var(--bt-dur-slow) var(--bt-ease-out) both;
@@ -20,10 +39,25 @@
   display: flex;
   align-items: center;
   border-radius: var(--bt-radius-pill);
+  /* 玻璃底：比通用 .bt-glass 厚一档。Dock 是常驻悬浮层，列表直接从它下面滚过，
+     泛用那档（.78）在内容经过时会显得太透、图标文案读不清。 */
+  background-color: var(--bt-glass-dock-bg);
+  backdrop-filter: var(--bt-glass-blur);
+  -webkit-backdrop-filter: var(--bt-glass-blur);
+  border: 1rpx solid var(--bt-glass-border);
+  box-sizing: border-box;
   box-shadow: var(--bt-shadow-dock);
 }
 
-/* 左右两个 Tab 均分，中间留出 FAB 的凹位 */
+/* 无 backdrop-filter 时没有模糊兜底，只能靠更实的底色（design.md §3 降级是一等公民） */
+@supports not (backdrop-filter: blur(1px)) {
+  .dock {
+    background-color: var(--bt-glass-dock-fallback);
+    border-color: transparent;
+  }
+}
+
+/* 左右两个 Tab 均分 */
 .dock__item {
   flex: 1;
   display: flex;
@@ -42,17 +76,6 @@
   transform: translateY(-4rpx);
 }
 
-/* FAB 只在"新增设备"这一个动作上：按下去缩一下，别纹丝不动 */
-.dock__fab {
-  transition: transform var(--bt-dur) var(--bt-ease-out),
-    background-color var(--bt-dur) var(--bt-ease-out);
-}
-
-.dock__fab:active {
-  transform: scale(0.94);
-  background-color: var(--bt-color-accent-pressed);
-}
-
 .ico {
   position: relative;
   width: 40rpx;
@@ -65,55 +88,6 @@
   font-size: 20rpx;
   line-height: 26rpx;
   font-weight: 500;
-}
-
-.dock__slot {
-  flex: 0 0 136rpx;
-  height: 100%;
-}
-
-/* 中央 FAB：品牌色实心圆 + 品牌色投影，向上探出 Dock */
-.dock__fab {
-  position: absolute;
-  left: 50%;
-  top: -52rpx;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 108rpx;
-  height: 108rpx;
-  margin-left: -54rpx;
-  border-radius: 50%;
-  background-color: var(--bt-color-accent);
-  box-shadow: var(--bt-shadow-accent);
-}
-
-.dock__fab-plus {
-  position: relative;
-  width: 36rpx;
-  height: 36rpx;
-}
-
-.dock__fab-plus::before,
-.dock__fab-plus::after {
-  content: '';
-  position: absolute;
-  top: 50%;
-  left: 50%;
-  background-color: #ffffff;
-  border-radius: 2rpx;
-}
-
-.dock__fab-plus::before {
-  width: 36rpx;
-  height: 4rpx;
-  margin: -2rpx 0 0 -18rpx;
-}
-
-.dock__fab-plus::after {
-  width: 4rpx;
-  height: 36rpx;
-  margin: -18rpx 0 0 -2rpx;
 }
 
 /* 图标：纯 CSS 几何图形（不依赖图标字体/图片，避免包体与加载抖动） */

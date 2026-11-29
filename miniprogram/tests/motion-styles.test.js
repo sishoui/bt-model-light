@@ -118,8 +118,11 @@ describe('动效约束：尺寸/显隐不得瞬变', () => {
     expect(offenders).toEqual([])
   })
 
-  test('动效 token 在 page 上定义齐全（时长 + 缓动）', () => {
-    const page = rules(fs.readFileSync(APP_WXSS, 'utf8')).find((r) => r.selector === 'page')
+  test('动效 token 在 page / .bt-tokens 上定义齐全（时长 + 缓动）', () => {
+    // token 定义在 styles/tokens.wxss，同时挂在 page 与 .bt-tokens 上
+    // （page 外的自定义组件拿不到 page{} 的变量）。
+    const tokens = fs.readFileSync(path.join(ROOT, 'styles/tokens.wxss'), 'utf8')
+    const page = rules(tokens).find((r) => r.selector === 'page, .bt-tokens')
     expect(page).toBeTruthy()
     for (const name of [
       '--bt-dur-fast',

@@ -146,7 +146,7 @@
 <view wx:if="{{showAddGuide}}" class="add-guide-mask" catchtouchmove="noop">
   <view class="add-guide-card">
     <text class="add-guide__title">新手引导</text>
-    <text class="add-guide__text">① 点左上设备名或下方 ＋ 进入扫描</text>
+    <text class="add-guide__text">① 点左上设备名进入扫描</text>
     <text class="add-guide__text">② 点选 BTLight_ 设备完成连接，自动返回</text>
     <text class="add-guide__text">③ 点引脚卡片开始编辑灯效</text>
     <text class="add-guide__text">无硬件时可在「我的」页开启模拟模式体验</text>

@@ -30,13 +30,15 @@
 
 ### 2.1 悬浮 Dock 的页面配合
 
-带 Dock 的 Tab 页根部必须加 `.page--dock`（`padding-bottom: 220rpx`），否则内容会被 Dock 与 FAB 压住。非 Tab 页（device-list / pin-detail）不加 `.page--dock`，按各自底部留白（pin-detail 自身 `padding-bottom: 220rpx`）。
+带 Dock 的 Tab 页根部必须加 `.page--dock`（`padding-bottom: 180rpx`），否则内容会被 Dock 压住。非 Tab 页（device-list / pin-detail）不加 `.page--dock`，按各自底部留白。Dock 本身为 400rpx 宽胶囊、距底 20rpx、高 112rpx。
 
 ---
 
 ## 3. 色彩 token（浅/深双表）
 
-命名规则：语义名（`--bt-color-*`），禁止 `--bt-color-white/blue` 这类表象名。定义于 `app.wxss` 的 `page` 选择器与 `@media (prefers-color-scheme: dark)`。
+命名规则：语义名（`--bt-color-*`），禁止 `--bt-color-white/blue` 这类表象名。定义于 `styles/tokens.wxss`，选择器为 `page, .bt-tokens`，深色覆盖在 `@media (prefers-color-scheme: dark)`。
+
+> **为什么是两个选择器**：`custom-tab-bar` 渲染在 `page` 元素之外，CSS 变量靠 DOM 继承传递，只写 `page` 的话 Dock 拿不到任何 token（背景透明、圆角归零、FAB 不可见）。`.bt-tokens` 是给 page 外组件根节点用的接收器。两处样式表都 `@import "./styles/tokens.wxss"`，取值只写一份。
 
 ### 3.1 品牌与功能色
 
@@ -87,10 +89,12 @@
 | `--bt-shadow-accent` | `0 6rpx 18rpx rgba(0,136,255,.28)` | 主按钮、FAB、开关图标（品牌色投影） |
 | `--bt-stage-glow` | `radial-gradient(90% 70% at 50% 34%, rgba(0,136,255,.13), rgba(0,136,255,.05) 38%, transparent 72%)` | 舞台品牌色柔光 |
 | `--bt-stage-floor` | `radial-gradient(60% 12% at 50% 78%, rgba(17,24,39,.1), transparent)` | 舞台地面投影 |
-| `--bt-glass-bg` | `rgba(255,255,255,0.78)` | 功能层玻璃底（Dock、提示条） |
+| `--bt-glass-bg` | `rgba(255,255,255,0.78)` | 功能层玻璃底（提示条） |
 | `--bt-glass-blur` | `blur(24px)` | backdrop-filter 半径 |
 | `--bt-glass-border` | `rgba(255,255,255,0.6)` | 玻璃层高光描边 |
 | `--bt-glass-fallback` | `rgba(255,255,255,0.96)` | **降级态**（不支持 backdrop-filter） |
+| `--bt-glass-dock-bg` | `rgba(255,255,255,0.86)` | Dock 专用玻璃底（比提示条厚一档：常驻悬浮层，内容从下面滚过） |
+| `--bt-glass-dock-fallback` | `rgba(255,255,255,0.98)` | Dock 降级态（无 backdrop-filter） |
 
 > 深色表的阴影（`--bt-shadow-*`）统一换为 `rgba(0,0,0,…)` 系列；令牌名不变，页面无需分支。
 
@@ -153,14 +157,14 @@
 | `.bt-ico` + `--list/--cloud/--chip/--doc/--trash/--refresh/--info/--chat/--bulb` | 36rpx（bulb 72rpx）纯 CSS 几何图标，`currentColor` | 所有线性图标 |
 | `.bt-chip` / `--on` + `.bt-chip__dot` | 胶囊 22rpx；on 态 success-soft 底 + 绿点 | 连接状态、轻量标签 |
 | `.bt-segmented` / `__item` / `__item--on` | 药丸容器内嵌白底选中块 | 分段切换 |
-| `.bt-glass` | `--bt-glass-*` + `@supports` 降级 | 功能层玻璃（Dock、提示条） |
+| `.bt-glass` | `--bt-glass-*` + `@supports` 降级 | 功能层玻璃（提示条）。**自定义组件内使用必须开 `addGlobalClass`**，否则进不来 |
 | `.bt-btn` | 88rpx 高胶囊 | 按钮基类 |
 | `.bt-btn--primary` | accent 底 + 白字 + `--shadow-accent` | 主操作 |
 | `.bt-btn--secondary` | 白底 + 轻阴影 | 次操作 |
 | `.bt-btn--tint` | accent-soft 底 + accent 字 | 弹窗内次要动作 |
 | `.bt-btn--danger` | danger 底 + 白字 | 破坏性操作 |
 | `.bt-pressable` | `:active` scale(.975) + opacity .85 | 所有可点元素 |
-| `.page` / `.page--dock` | 750rpx 钳制 / 底部 220rpx 留白 | 页面容器 |
+| `.page` / `.page--dock` | 750rpx 钳制 / 底部 180rpx 留白 | 页面容器 |
 
 **图标规则**：只增 `--bt-ico--*` 变体，不引入图片或图标字体。形状用伪元素 + `border` / `background: currentColor` 拼，尺寸与 `.bt-icon-pill` 同心（36rpx 画框）。新增时检查 `currentColor` 继承，确保换 tint 时自动变色。
 
@@ -248,8 +252,8 @@
 
 自动化（Jest 376 项）只覆盖逻辑层；以下必须真机：
 
-1. **悬浮 Dock**：自定义 tabBar 在两个 Tab 间切换时选中态同步、不闪；FAB 点击进设备列表；`env(safe-area-inset-bottom)` 在全面屏/刘海屏正确留白。
-2. **Dock 遮挡**：home / profile 底部内容可完整滚出，不被 Dock 与 FAB 压住（`.page--dock` 生效）。
+1. **悬浮 Dock**：自定义 tabBar 在两个 Tab 间切换时选中态同步、不闪；`env(safe-area-inset-bottom)` 在全面屏/刘海屏正确留白。
+2. **Dock 遮挡**：home / profile 底部内容可完整滚出，不被 Dock 压住（`.page--dock` 生效）。
 3. **毛玻璃降级**：iOS（backdrop-filter 生效）与 Android（大概率降级）各看一次 Dock 与模拟模式条，确认两种底色都可读。
 4. **舞台柔光**：iOS 与 Android 的 radial-gradient 渲染是否一致；无设备图时灯泡占位与「长按此处」提示是否清晰。
 5. **深色模式**：系统切深色，逐页确认卡片浮起（阴影为黑系）、图标胶囊 tint 可见、canvas 图表可读。
@@ -264,7 +268,8 @@
 
 **2026-11 主题重构已交付**：
 - token 全量重写（`app.wxss`）：新增柔光阶梯、阴影层、圆角/舞台渐变 token；底色从 iOS grouped `#F2F2F7` 换成 `#F5F6F8`，卡片由"无阴影"改为"极轻漫射阴影"。
-- 自定义悬浮 Dock（`custom-tab-bar/`）：毛玻璃胶囊 + 中央 FAB；`app.json` 转 `"custom": true`；home/profile onShow 同步 `selected`。
+- 自定义悬浮 Dock（`custom-tab-bar/`）：毛玻璃胶囊；`app.json` 转 `"custom": true`；home/profile onShow 同步 `selected`。
+  **2026-11-29：中央 FAB（新增设备）已移除**——设备列表入口保留「左上设备名」与空态「添加设备」按钮两处，新手引导文案同步去掉"下方 ＋"。Dock 宽度由 560rpx 收到 400rpx（原宽度含 FAB 凹位），`.page--dock` 底部留白 220→180rpx。
 - 四页面全量视觉重构：home 改舞台范式、device-list 信息移到图下、profile 设置行改图标胶囊三段式、pin-detail 控件全面药丸化。
 - CSS 几何图标系统（`--bt-ico--*`），替换全部 Unicode/emoji 图标。
 - 回归：Jest 376 项全绿；`generate.py --check` 与 `test_repeatable.py` 通过。
@@ -273,6 +278,15 @@
 - 旧 §7.2「顶部 hero 毛玻璃信息条 + 页面级光晕」不再适用，替换为舞台范式（舞台卡内柔光 + 地面投影）。
 - 旧 §5.3「卡片无阴影」**已废止**，改为极轻漫射阴影（第 3.4 节）。
 - 旧「原生 tabBar」**已废止**，改为自定义悬浮 Dock。
+- **Dock 材质回归（2026-11-28/29）**：Dock 表现得"太透明"，真因不是 alpha 太低，而是 **token 根本没到 Dock 上**。`custom-tab-bar` 渲染在 `page` 元素**之外**，而所有 `--bt-*` 都声明在 `app.wxss` 的 `page{}` 上；CSS 变量靠 DOM 继承传递，page 外的树继承不到。于是 `background-color` / `border-radius` / FAB 的 `background-color` 全部解析失败：Dock 透明、圆角归零、**中央 FAB 自项目之初就没显示过**（它靠 `var(--bt-color-accent)` 上色）。
+  修复：
+  1. token 抽到 `styles/tokens.wxss`，同时挂在 `page, .bt-tokens` 上；`app.wxss` 与 `custom-tab-bar/index.wxss` 都 `@import` 它，取值只写一处。
+  2. `custom-tab-bar` 根节点加 `.bt-tokens` 类接收变量；组件自带 `bt-sheet-up` 关键帧（外部 `@keyframes` 同样不参与组件样式）。
+  3. 组件开 `options: { addGlobalClass: true }`（`.bt-pressable` 等全局工具类需要）。
+  4. Dock 玻璃用专用档 `--bt-glass-dock-bg`（0.86，比提示条的 0.78 厚）+ 无 `backdrop-filter` 时的 `--bt-glass-dock-fallback`。
+  约束由 `tests/tab-bar-styles.test.js` 守住（含"组件内不得自行定义 token"）。
+- **判别方法**：给组件内某属性写死字面量（如 `#ff0000`）能显示、换回 `var(--bt-*)` 就消失，即为变量不可达，而非透明度问题。
+- **组件内用全局类的前提**：`app.wxss` 的工具类在自定义组件里默认无效。凡组件 wxml 引用了 `.bt-*` 工具类，必须在 `Component({ options: { addGlobalClass: true } })` 里开开关（当前 `custom-tab-bar` 需要）。`sim-banner` 虽然 wxml 也写了 `.bt-glass`，但其自身 wxss 已自带玻璃底与模糊、且刻意不要全局那条高光描边，故保持 `isolated`。
 
 **后续事项（不在本轮）**：
 1. **深色模式逐页精调** + 主题切换入口（profile 页开关，`wx.setStorage` 持久化）。
