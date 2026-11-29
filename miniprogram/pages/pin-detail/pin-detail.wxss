@@ -11,13 +11,20 @@
   padding: 0 0 220rpx;
 }
 
-/* 同步状态条：syncing/synced/failed/local 四态，idle 不显示。
-   四态共用同一节点、只换文案与颜色——颜色走过渡，文案变化不至于"闪"。 */
+/* 模拟提示条的沉浸式避让容器：顶部 padding 由内联 bannerTop 给（胶囊下沿）。
+   提示条整条横过来，不能与胶囊按钮同高。 */
+.sim-banner-safe {
+  display: block;
+}
+
+/* 同步状态条（压在舞台图下缘）：syncing/synced/failed/local 四态，idle 不显示。
+   四态共用同一节点、只换文案与颜色——颜色走过渡，文案变化不至于"闪"。
+   压图无底板，靠 text-shadow 保证可读；有图时整体改白字。 */
 .sync-bar {
-  padding: 10rpx 40rpx;
+  margin-bottom: 6rpx;
   color: var(--bt-color-label-tertiary);
-  font-size: 24rpx;
-  line-height: 1.4;
+  font-size: 22rpx;
+  line-height: 30rpx;
   transition: color var(--bt-dur) var(--bt-ease-out), opacity var(--bt-dur) var(--bt-ease-out);
 }
 
@@ -41,62 +48,240 @@
   color: var(--bt-color-label-tertiary);
 }
 
-/* ===== 顶部信息卡：引脚图 + 名称 + 灯组选择 ===== */
-.pin-head-card {
-  padding: 28rpx;
+/* 有图时压图：整条改白字 + 轻投影（深色失败态保持危险色，靠投影仍读得清） */
+.pin-stage--filled .sync-bar--syncing {
+  color: rgba(255, 255, 255, 0.92);
+  text-shadow: 0 2rpx 10rpx rgba(0, 0, 0, 0.45);
 }
 
-.pin-head {
+.pin-stage--filled .sync-bar--synced,
+.pin-stage--filled .sync-bar--local {
+  color: rgba(255, 255, 255, 0.76);
+  text-shadow: 0 2rpx 10rpx rgba(0, 0, 0, 0.45);
+}
+
+.pin-stage--filled .sync-bar--failed {
+  color: #ff8a8d;
+  text-shadow: 0 2rpx 10rpx rgba(0, 0, 0, 0.45);
+}
+
+/* ===== 顶部舞台：引脚图铺满屏宽，不套卡片（与首页舞台同一语汇） =====
+   名称/引脚号/开关压在图上。图的高度比首页矮一档：这一页的主体是下面的时间轴，
+   顶部只用来认"这是哪个引脚"。 */
+.pin-stage {
+  position: relative;
+  width: 100%;
+  height: 34vh;
+  min-height: 440rpx;
+  max-height: 540rpx;
+  overflow: hidden;
+  background: var(--bt-color-bg-elevated);
+}
+
+/* 无图空态：白底 + 品牌柔光，与首页 .hero--empty 一致 */
+.pin-stage--empty {
+  background: var(--bt-color-bg-elevated);
+}
+
+.pin-stage--empty::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  background: var(--bt-stage-glow);
+  pointer-events: none;
+}
+
+/* 图片撑满舞台（aspectFill 居中裁切，上下不留白）。
+   换图时淡入——关键帧与首页同名但各页各写一份：关键帧不跨页面共享。 */
+.pin-stage__img {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+  animation: pin-stage-img-in var(--bt-dur-slow) var(--bt-ease-out) both;
+}
+
+@keyframes pin-stage-img-in {
+  from {
+    opacity: 0;
+    transform: scale(1.04);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+/* 渐变压暗：顶部托住返回钮、底部托住名称/开关；中段透明露出图片主体 */
+.pin-stage__scrim {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  z-index: 1;
+  background: linear-gradient(
+    180deg,
+    rgba(0, 0, 0, 0.34) 0%,
+    rgba(0, 0, 0, 0.08) 22%,
+    rgba(0, 0, 0, 0) 40%,
+    rgba(0, 0, 0, 0.16) 62%,
+    rgba(0, 0, 0, 0.52) 100%
+  );
+  pointer-events: none;
+}
+
+/* ===== 顶栏：返回钮，与右上角胶囊同一行 =====
+   沉浸式导航没有原生返回键，这个圆钮替代它。top 由 onLoad 量好内联（navTop）。 */
+.pin-stage__nav {
+  position: absolute;
+  left: 0;
+  z-index: 3;
+  padding: 0 0 0 32rpx;
+}
+
+/* 玻璃圆钮：浅图/深图上都读得清，与首页抠图层的语汇一致 */
+.pin-stage__back {
   display: flex;
   align-items: center;
-  gap: 24rpx;
+  justify-content: center;
+  width: 64rpx;
+  height: 64rpx;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.86);
+  box-shadow: 0 2rpx 12rpx rgba(0, 0, 0, 0.18);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
 }
 
-.pin-head__img {
-  flex-shrink: 0;
-  width: 128rpx;
-  height: 128rpx;
-  border-radius: var(--bt-radius-inner);
-  background: var(--bt-color-bg-sunken);
+/* 返回箭头：纯 CSS 折角（左尖），随 currentColor 变色 */
+.pin-stage__back-arrow {
+  width: 18rpx;
+  height: 18rpx;
+  margin-left: 6rpx;
+  border-left: 4rpx solid #1f2937;
+  border-bottom: 4rpx solid #1f2937;
+  border-radius: 2rpx;
+  transform: rotate(45deg);
 }
 
-.pin-head__info {
-  flex: 1;
-  min-width: 0;
+/* 无图占位：灯泡 + 提示，居中偏上（底部要留给名称行） */
+/* 无图占位：灯泡 + 提示。沉浸式下舞台从屏幕最顶起算，顶部有返回钮，
+   所以占位块要避开那条顶栏（padding-top 让出返回钮那一行），
+   否则灯泡会跟返回钮挤在同一水平带上。 */
+.pin-stage__placeholder {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 16rpx;
+  /* 顶：返回钮那一行（64rpx 钮 + 上下余量）；底：名称/开关那两行 */
+  padding-top: 120rpx;
+  padding-bottom: 150rpx;
 }
 
-.pin-head__name {
-  height: 60rpx;
-  color: var(--bt-color-label);
-  font-size: 38rpx;
-  line-height: 60rpx;
-  font-weight: 700;
-}
-
-.pin-head__placeholder {
-  color: var(--bt-color-label-quaternary);
-}
-
-/* 开关行：引脚号（左）+ switch（右） */
-.pin-head__switch-row {
+.pin-stage__placeholder-bulb {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  margin-top: 4rpx;
+  justify-content: center;
+  width: 120rpx;
+  height: 120rpx;
+  border-radius: 50%;
+  background: var(--bt-color-bg-elevated);
+  box-shadow: var(--bt-shadow-raised);
+  color: var(--bt-color-label-tertiary);
 }
 
-.pin-head__pin-no {
+.pin-stage__placeholder-text {
   color: var(--bt-color-label-tertiary);
   font-size: 24rpx;
   line-height: 34rpx;
 }
 
-/* 灯组选择：药丸容器内嵌 picker + 配置按钮 */
+/* 底部：名称 + 开关同一行，引脚号挂在下边。
+   名称可编辑（input），所以它必须是行内可伸缩的那个，开关不被压扁。 */
+.pin-stage__foot {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  z-index: 2;
+  padding: 0 32rpx 28rpx;
+}
+
+/* 名称与开关的间隔：input 不支持省略号，超长名字会在框内横向滚动，
+   留 24rpx 呼吸位，字不会贴到开关上。 */
+.pin-stage__row {
+  display: flex;
+  align-items: center;
+  gap: 24rpx;
+}
+
+/* 名称：46rpx/700 与首页设备名同阶；input 默认透明底，压图时只留字 */
+.pin-stage__name {
+  flex: 1;
+  min-width: 0;
+  height: 64rpx;
+  color: var(--bt-color-label);
+  font-size: 46rpx;
+  line-height: 64rpx;
+  font-weight: 700;
+  letter-spacing: -0.5rpx;
+}
+
+/* 开关缩到 0.8 压图不抢视觉，热区仍按原尺寸 */
+.pin-stage__switch {
+  flex-shrink: 0;
+  transform: scale(0.8);
+  transform-origin: right center;
+}
+
+/* 有图时白字 + 极轻投影（与首页舞台同一套压图语汇） */
+.pin-stage--filled .pin-stage__name {
+  color: #ffffff;
+  text-shadow: 0 2rpx 12rpx rgba(0, 0, 0, 0.28);
+}
+
+/* 名称的占位文案：无图用 ink 灰，有图改半透明白（压图时才读得清） */
+.pin-stage__placeholder-name {
+  color: var(--bt-color-label-quaternary);
+}
+
+.pin-stage--filled .pin-stage__placeholder-name {
+  color: rgba(255, 255, 255, 0.6);
+}
+
+/* 引脚号：名称下方一行小字 */
+.pin-stage__pin-no {
+  display: block;
+  color: var(--bt-color-label-tertiary);
+  font-size: 24rpx;
+  line-height: 34rpx;
+}
+
+.pin-stage--filled .pin-stage__pin-no {
+  color: rgba(255, 255, 255, 0.82);
+  text-shadow: 0 2rpx 10rpx rgba(0, 0, 0, 0.45);
+}
+
+/* 灯组选择：药丸容器内嵌 picker + 配置按钮。图下独立一行，左右 32rpx。 */
 .group-select {
   display: flex;
   align-items: center;
   gap: 12rpx;
-  margin-top: 24rpx;
+  margin: 24rpx 32rpx 0;
 }
 
 .group-select__value {
@@ -452,6 +637,10 @@
   font-size: 30rpx;
   line-height: 56rpx;
   font-weight: 600;
+}
+
+.tl-card__name-placeholder {
+  color: var(--bt-color-label-quaternary);
 }
 
 /* 上移/下移：56rpx 热区，到顶/到底置灰但仍占位（不打乱卡头布局） */

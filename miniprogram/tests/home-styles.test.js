@@ -136,4 +136,65 @@ describe('home 页层叠与命中区约束', () => {
     // 点击不再依赖 tap（节点 catch 了触摸事件链，tap 不保证合成），改由 touchend 判定。
     expect(wxml).not.toMatch(/catchtap="onBrightnessTap"/)
   })
+
+  // 沉浸式导航：设备图要顶到屏幕最上，代价是顶部层必须自己避让胶囊按钮。
+  // 这两条一旦丢了，表现是「图顶部被状态栏盖住一截」或「设备名钻进胶囊底下」，
+  // 都只在真机/模拟器的具体机型上才看得见，靠 CSS 断言守住。
+  describe('沉浸式导航（navigationStyle: custom）', () => {
+    const JSON_PATH = path.join(__dirname, '../pages/home/home.json')
+
+    test('首页关掉原生导航栏，图片才能铺到屏幕最上', () => {
+      const cfg = JSON.parse(fs.readFileSync(JSON_PATH, 'utf8'))
+      expect(cfg.navigationStyle).toBe('custom')
+    })
+
+    test('名称与胶囊按钮同一行：顶部层让出胶囊宽度，提示条让到胶囊下方', () => {
+      // headTop = 胶囊的 top，headRight = 屏宽 − 胶囊左沿 + 8（home.js 量的）。
+      // 标题占胶囊那一行，所以右侧必须让位；否则长设备名会钻到胶囊底下。
+      expect(wxml).toMatch(/class="hero__head"\s+style="top: \{\{headTop\}\}px;"/)
+      expect(wxml).toMatch(/style="padding-right: \{\{headRight\}\}px;"/)
+      // 模拟提示条整条横过来，会与胶囊按钮同高相撞 → 用 bannerTop（胶囊下沿）而不是 headTop。
+      expect(wxml).toMatch(/class="sim-banner-safe"\s+style="padding-top: \{\{bannerTop\}\}px;"/)
+    })
+
+    test('状态胶囊在设备名右边，同一行', () => {
+      // 结构约定：状态胶囊与名称同在 .hero__title 里（名称左、胶囊右）。
+      // 挪回第二行或挪到图上别处，都会与「设备名右边」这个要求不符。
+      const title = wxml.slice(wxml.indexOf('hero__title'), wxml.indexOf('hero__sub'))
+      expect(title).toContain('hero__name')
+      expect(title).toContain('hero__chip')
+      // 名称在前、胶囊在后：胶囊才会落在名称右边。
+      expect(title.indexOf('hero__name')).toBeLessThan(title.indexOf('hero__chip'))
+      // 名称吃剩余宽度并省略，胶囊不被压扁。
+      const name = ruleBody(css, '.hero__name')
+      expect(prop(name, 'text-overflow')).toBe('ellipsis')
+      expect(prop(name, 'flex')).not.toBe('')
+      expect(prop(ruleBody(css, '.hero__chip'), 'flex-shrink')).toBe('0')
+      // 装着两者的容器必须是横向 flex，否则会折成上下两行。
+      const titleRule = ruleBody(css, '.hero__title')
+      expect(prop(titleRule, 'display')).toBe('flex')
+      expect(prop(titleRule, 'flex-direction') || 'row').toBe('row')
+    })
+
+    test('舞台从页面顶端开始，页面容器不给顶部留白', () => {
+      const hero = ruleBody(css, '.hero')
+      // top 方向不能有 margin：图要贴着屏幕最上，留白全交给 .hero__head 自己算。
+      expect(prop(hero, 'margin')).toBe('')
+      expect(prop(hero, 'margin-top')).toBe('')
+      // .page 的 padding 写在 app.wxss（顶部必须留 0），否则图会被整体顶下来一截。
+      const appCss = fs.readFileSync(path.join(__dirname, '../app.wxss'), 'utf8')
+      const pageBlock = ruleBody(appCss, '.page')
+      expect(prop(pageBlock, 'padding').split(/\s+/)[0]).toBe('0')
+      expect(prop(pageBlock, 'margin')).not.toBe('') // 只做水平居中，不含纵向偏移
+    })
+
+    test('空态灯泡区从头部下沿开始，不与设备名抢同一水平带', () => {
+      // 占位区是 absolute + inset:0 的满层，居中会把灯泡放到设备名那一行上。
+      // top 由内联 headTop 给（让出胶囊），头部自身高度在 padding-top 里补。
+      const box = ruleBody(css, '.hero__placeholder')
+      expect(prop(box, 'top')).toBe('')
+      expect(parseInt(prop(box, 'padding-top'), 10)).toBeGreaterThan(0)
+      expect(wxml).toMatch(/class="hero__placeholder"\s+style="top: \{\{headTop\}\}px;"/)
+    })
+  })
 })

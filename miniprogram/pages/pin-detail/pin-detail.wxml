@@ -5,47 +5,73 @@
      枚举参数不占圆环，整行一排选项卡直接换档。卡头的灯效方块开磁贴面板换灯效。
      列表顺序即播放顺序，段内 ↑↓ 调整先后。修改即推送（autoSync 防抖下发），无保存按钮。 -->
 <view class="page">
-  <sim-banner wx:if="{{simMode}}" />
-
-  <!-- 同步状态条（autoSync 驱动）：syncing/synced/failed/local 四态，idle 不显示 -->
-  <view class="sync-bar sync-bar--{{syncState}}" bindtap="onSyncRetry">
-    <text class="sync-bar__text" wx:if="{{syncState === 'syncing'}}">同步中…</text>
-    <text class="sync-bar__text" wx:elif="{{syncState === 'synced'}}">已同步 · {{syncAt}}</text>
-    <text class="sync-bar__text" wx:elif="{{syncState === 'failed'}}">同步失败，点此重试</text>
-    <text class="sync-bar__text" wx:elif="{{syncState === 'local'}}">仅本机（未连接）</text>
+  <!-- 模拟提示条：沉浸式下是页面第一个节点，挂在胶囊下沿之下（bannerTop），
+       否则整条会被右上角胶囊压住。 -->
+  <view wx:if="{{simMode}}" class="sim-banner-safe" style="padding-top: {{bannerTop}}px;">
+    <sim-banner />
   </view>
 
-  <!-- 顶部卡片：引脚图 / 名称 / 开关 + 药丸灯组选择 -->
-  <view class="bt-card pin-head-card">
-    <view class="pin-head">
-      <image class="pin-head__img" src="{{img}}" mode="aspectFill" />
-      <view class="pin-head__info">
-        <input
-          class="pin-head__name"
-          value="{{pinName}}"
-          placeholder="引脚名称"
-          placeholder-class="pin-head__placeholder"
-          bindinput="onPinNameInput"
-        />
-        <view class="pin-head__switch-row">
-          <text class="pin-head__pin-no">引脚 {{pin + 1}}</text>
-          <!-- 灯带开关：设备关机（整机开关 off，ADR-0032）时置灰不可切换 -->
-          <switch checked="{{power}}" disabled="{{!masterPower}}" color="#0088FF" bindchange="onPowerChange" />
-        </view>
+  <!-- 顶部舞台（与首页同一套语汇）：引脚图铺满屏宽、不套卡片，图从屏幕最上开始。
+       沉浸式导航（navigationStyle: custom）下没有原生返回键，返回钮自绘、压在图上。 -->
+  <view class="pin-stage {{img ? 'pin-stage--filled' : 'pin-stage--empty'}}">
+    <image wx:if="{{img}}" class="pin-stage__img" src="{{img}}" mode="aspectFill" />
+    <!-- 渐变压暗：压住顶部返回钮与底部的名称/开关 -->
+    <view wx:if="{{img}}" class="pin-stage__scrim"></view>
+
+    <!-- 顶栏：返回钮与右上角胶囊同一行（navTop 由 onLoad 量好内联）。
+         悬浮玻璃圆钮——压在浅图/深图上都读得清。 -->
+    <view class="pin-stage__nav" style="top: {{navTop}}px;">
+      <view class="pin-stage__back bt-pressable" bindtap="onNavBack">
+        <view class="pin-stage__back-arrow"></view>
       </view>
     </view>
 
-    <!-- 灯组选择：药丸（左，占满，点它开灯组磁贴面板）+「配置」开名称/灯珠范围弹窗 -->
-    <view wx:if="{{groups.length}}" class="group-select">
-      <view class="group-select__value bt-pressable" bindtap="onOpenGroupPicker">
-        <view class="group-select__text">
-          <text class="group-select__name">{{groups[activeGroup].name}}</text>
-          <text class="group-select__range">{{groups[activeGroup].ledStart === 255 ? '未配置灯珠' : '灯珠 ' + groups[activeGroup].ledStart + '-' + groups[activeGroup].ledEnd}}</text>
-        </view>
-        <text class="group-select__arrow">▼</text>
-      </view>
-      <view class="group-select__config bt-pressable" bindtap="onOpenGroupConfig">配置</view>
+    <!-- 无图占位：与首页同款灯泡 -->
+    <view wx:if="{{!img}}" class="pin-stage__placeholder">
+      <view class="pin-stage__placeholder-bulb"><view class="bt-ico bt-ico--bulb"></view></view>
+      <text class="pin-stage__placeholder-text">长按首页引脚卡片添加图片</text>
     </view>
+
+    <!-- 名称（可直接编辑）+ 引脚号 / 开关压在底部：名称左、开关右，同一行。
+         同步状态条挂在名称上方——图下缘这块是舞台唯一稳定的文字区。 -->
+    <view class="pin-stage__foot">
+      <view class="sync-bar sync-bar--{{syncState}}" bindtap="onSyncRetry">
+        <text class="sync-bar__text" wx:if="{{syncState === 'syncing'}}">同步中…</text>
+        <text class="sync-bar__text" wx:elif="{{syncState === 'synced'}}">已同步 · {{syncAt}}</text>
+        <text class="sync-bar__text" wx:elif="{{syncState === 'failed'}}">同步失败，点此重试</text>
+        <text class="sync-bar__text" wx:elif="{{syncState === 'local'}}">仅本机（未连接）</text>
+      </view>
+      <view class="pin-stage__row">
+        <input
+          class="pin-stage__name"
+          value="{{pinName}}"
+          placeholder="引脚名称"
+          placeholder-class="pin-stage__placeholder-name"
+          bindinput="onPinNameInput"
+        />
+        <!-- 灯带开关：设备关机（整机开关 off，ADR-0032）时置灰不可切换 -->
+        <switch
+          class="pin-stage__switch"
+          checked="{{power}}"
+          disabled="{{!masterPower}}"
+          color="#0088FF"
+          bindchange="onPowerChange"
+        />
+      </view>
+      <text class="pin-stage__pin-no">引脚 {{pin + 1}}</text>
+    </view>
+  </view>
+
+  <!-- 灯组选择：药丸（左，占满，点它开灯组磁贴面板）+「配置」开名称/灯珠范围弹窗 -->
+  <view wx:if="{{groups.length}}" class="group-select">
+    <view class="group-select__value bt-pressable" bindtap="onOpenGroupPicker">
+      <view class="group-select__text">
+        <text class="group-select__name">{{groups[activeGroup].name}}</text>
+        <text class="group-select__range">{{groups[activeGroup].ledStart === 255 ? '未配置灯珠' : '灯珠 ' + groups[activeGroup].ledStart + '-' + groups[activeGroup].ledEnd}}</text>
+      </view>
+      <text class="group-select__arrow">▼</text>
+    </view>
+    <view class="group-select__config bt-pressable" bindtap="onOpenGroupConfig">配置</view>
   </view>
 
   <!-- 灯珠范围拖选：长按 1s 激活刷选；被其他灯组占用的格灰显不可选；
@@ -97,7 +123,7 @@
             class="tl-card__name"
             value="{{step.name}}"
             placeholder="阶段名称"
-            placeholder-class="pin-head__placeholder"
+            placeholder-class="tl-card__name-placeholder"
             data-si="{{si}}"
             bindinput="onStageNameInput"
           />

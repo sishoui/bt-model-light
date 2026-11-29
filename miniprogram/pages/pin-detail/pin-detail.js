@@ -473,6 +473,10 @@ Page({
     power: false,
     // 整机开关（ADR-0032）：关 = 设备输出全黑，本页的灯带开关随之置灰不可切换。
     masterPower: true,
+    // 沉浸式导航（navigationStyle: custom）：引脚图铺到屏幕最上，原生导航栏不占位。
+    // 代价是返回键要自己画、提示条要自己避开胶囊——几何在 onLoad 量一次。
+    navTop: 0, // 返回钮与胶囊齐平的 top（px）
+    bannerTop: 0, // 模拟提示条挂在胶囊下沿之下（px）
     // 模拟模式标志（onLoad 设置，用于显示提示）。
     simMode: false,
     // 灯组 Tab（固定 5 个，无新增/删除；tab 上小字显示灯珠区间）
@@ -534,12 +538,43 @@ Page({
     _uidSeq = 1
     this._loadFromStore(Number.isFinite(pin) ? pin : 0)
     this.setData({ simMode: !!(app && app.globalData && app.globalData.simMode) })
+    this._measureNavSafeArea()
     // 同步状态条订阅（autoSync 全局单例）；页面卸载时退订。
     this._offSync = autoSync.subscribe((snap) => {
       this.setData({ syncState: snap.state, syncAt: snap.at })
       this._syncUnloadGuard()
     })
     this._syncUnloadGuard()
+  },
+
+  // 量沉浸式下的避让几何（与 home.js 同一套算法）。
+  //   navTop     返回钮与右上角胶囊齐平 → 取胶囊的 top
+  //   bannerTop  模拟提示条挂在胶囊之下 → 取胶囊的 bottom + 8px
+  // 取不到胶囊信息（老基础库/测试）时退回 状态栏 + 4 / 状态栏 + 44。
+  _measureNavSafeArea() {
+    let win = {}
+    try {
+      win = (wx.getWindowInfo && wx.getWindowInfo()) || (wx.getSystemInfoSync && wx.getSystemInfoSync()) || {}
+    } catch (e) {
+      win = {}
+    }
+    const statusBar = win.statusBarHeight || 20
+    let menu = null
+    try {
+      menu = wx.getMenuButtonBoundingClientRect && wx.getMenuButtonBoundingClientRect()
+    } catch (e) {
+      menu = null
+    }
+    const hasMenu = !!(menu && menu.height)
+    this.setData({
+      navTop: Math.round(hasMenu ? menu.top : statusBar + 4),
+      bannerTop: Math.round(hasMenu ? menu.bottom + 8 : statusBar + 44),
+    })
+  },
+
+  // 返回首页：沉浸式下没有原生返回键，改由自绘按钮调用（与顶部舞台同一层）。
+  onNavBack() {
+    wx.navigateBack()
   },
 
   onUnload() {

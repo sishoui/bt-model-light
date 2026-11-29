@@ -123,6 +123,49 @@ Page({
     draftImg: '', // 弹窗内编辑的图片路径草稿
     // 新手引导：首次打开空态时展示一次（Storage 记录关闭）
     showAddGuide: false,
+    // 沉浸式导航（navigationStyle: custom）：舞台图铺到屏幕最上，原生导航栏不占位。
+    // 顶部标题因此要自己避让右上角胶囊，几何在 onLoad 量一次。
+    // headTop / headRight 是内联到 `.hero__title` 的 px 值（0 = 还没量到，仅首帧前存在）。
+    headTop: 0,
+    headRight: 0,
+    // 模拟提示条不能与胶囊按钮同一行（整条胶囊会被压住），它挂在胶囊下沿之下：
+    // 这是同一份几何的下沿值，只有提示条用。
+    bannerTop: 0,
+  },
+
+  onLoad() {
+    this._measureNavSafeArea()
+  },
+
+  // 量沉浸式下顶部要避让的几何。
+  //
+  // 三处用途不同，所以量三个值（都用胶囊而不是「状态栏高度」推算：胶囊在状态栏内
+  // 偏下，各机型状态栏高度又不一，只有胶囊的实测矩形是可靠的）：
+  //   headTop    名称那一行与胶囊齐平 → 取胶囊的 top
+  //   headRight  名称右侧让出胶囊宽度 → 屏宽 − 胶囊左沿 + 8px
+  //   bannerTop  模拟提示条挂在胶囊之下 → 取胶囊的 bottom + 8px
+  // 取不到胶囊信息（老基础库/测试）时退回 状态栏 + 4 / 右 16px / 状态栏 + 44。
+  _measureNavSafeArea() {
+    let win = {}
+    try {
+      win = (wx.getWindowInfo && wx.getWindowInfo()) || (wx.getSystemInfoSync && wx.getSystemInfoSync()) || {}
+    } catch (e) {
+      win = {}
+    }
+    const statusBar = win.statusBarHeight || 20
+    const winWidth = win.windowWidth || win.screenWidth || 375
+    let menu = null
+    try {
+      menu = wx.getMenuButtonBoundingClientRect && wx.getMenuButtonBoundingClientRect()
+    } catch (e) {
+      menu = null
+    }
+    const hasMenu = !!(menu && menu.height)
+    this.setData({
+      headTop: Math.round(hasMenu ? menu.top : statusBar + 4),
+      headRight: Math.round(hasMenu ? winWidth - menu.left + 8 : 16),
+      bannerTop: Math.round(hasMenu ? menu.bottom + 8 : statusBar + 44),
+    })
   },
 
   onShow() {

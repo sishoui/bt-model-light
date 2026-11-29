@@ -2,7 +2,11 @@
      结构：整幅设备图（不套卡片，图铺满屏幕宽度；名称 / 状态 / 整机开关 / 亮度都压在图上）
      → 引脚 2 列网格。左上设备名 → 设备列表页；长按舞台 → 编辑设备名/占位图。 -->
 <view class="page page--dock">
-  <sim-banner wx:if="{{simMode}}" />
+  <!-- 模拟提示条：沉浸式导航下它是页面第一个节点，得自己避让胶囊按钮——
+       整条胶囊占满一行，所以提示条挂在它下沿之下（bannerTop），不能与它同高。 -->
+  <view wx:if="{{simMode}}" class="sim-banner-safe" style="padding-top: {{bannerTop}}px;">
+    <sim-banner />
+  </view>
 
   <!-- ===== 舞台：整幅设备图 + 压在图上的信息层与底部控制浮层 ===== -->
   <view
@@ -13,24 +17,28 @@
     <!-- 渐变压暗：上保名称、下保控制浮层的可读性（无图空态不渲染） -->
     <view wx:if="{{img}}" class="hero__scrim"></view>
 
-    <!-- 顶部：设备名 / 切换 → 设备列表页；右侧连接状态 + 固件版本 -->
-    <view class="hero__head">
-      <view class="hero__title" catchtap="onTapDeviceName">
+    <!-- 顶部两行：第一行 设备名 + 连接状态，与右上角胶囊按钮**同一行**
+         （名称区右侧按胶囊宽度让位，headTop / headRight 由 onLoad 量好内联）；
+         第二行「切换 ›」+ 固件版本，这一行已在胶囊下方，可以吃满到 32rpx 边距。 -->
+    <view class="hero__head" style="top: {{headTop}}px;">
+      <view class="hero__title" style="padding-right: {{headRight}}px;" catchtap="onTapDeviceName">
         <text class="hero__name">{{deviceName || '未连接设备'}}</text>
-        <text class="hero__action">切换 ›</text>
-      </view>
-      <view class="hero__meta">
         <view class="hero__chip {{connected ? 'hero__chip--on' : ''}}">
           <view class="hero__chip-dot"></view>
           <text>{{connected ? '已连接' : '未连接'}}</text>
         </view>
+      </view>
+      <view class="hero__sub">
+        <text class="hero__action" catchtap="onTapDeviceName">切换 ›</text>
         <!-- 固件版本（ADR-0034）：连接时固件主动上报；未连接显示上次已知值 -->
         <text wx:if="{{firmwareVersion}}" class="hero__fw">v{{firmwareVersion}}</text>
       </view>
     </view>
 
-    <!-- 无图空态：灯泡占位（有图时由图片撑满，不渲染） -->
-    <view wx:if="{{!img}}" class="hero__placeholder">
+    <!-- 无图空态：灯泡占位（有图时由图片撑满，不渲染）。
+         沉浸式下舞台从屏幕顶起算，占位区从顶部信息层（名称 + 切换/状态两行）下沿
+         开始居中，否则灯泡会与设备名挤在同一水平带。 -->
+    <view wx:if="{{!img}}" class="hero__placeholder" style="top: {{headTop}}px;">
       <view class="hero__placeholder-bulb"><view class="bt-ico bt-ico--bulb"></view></view>
       <text class="hero__placeholder-text">长按此处添加设备图</text>
     </view>

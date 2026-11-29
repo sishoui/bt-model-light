@@ -39,6 +39,12 @@ function prop(block, name) {
   return m ? m[1].trim() : ''
 }
 
+// 取数值（z-index 这类比较用）：缺失或非数字返回 NaN，比较时天然失败。
+function num(value) {
+  const m = String(value).match(/-?\d+/)
+  return m ? Number(m[0]) : NaN
+}
+
 describe('pin-detail 竖向时间轴布局约束', () => {
   let css
   let wxml
@@ -268,5 +274,72 @@ describe('pin-detail 竖向时间轴布局约束', () => {
     // 显隐是透明度过渡，不是 display 切换。
     expect(prop(frame, 'opacity')).toBe('0')
     expect(prop(ruleBody(css, '.layer-row--empty::after'), 'opacity')).toBe('1')
+  })
+
+  // 顶部舞台改成与首页同一语汇（图铺满屏宽、不套卡片、名称/开关压在图下缘）。
+  // 这几条守的是"别退回小卡片"：退回后 128rpx 的小方图 + bt-card 白底会重新出现，
+  // 而那正是这次要改掉的东西。
+  describe('顶部舞台（与首页同一语汇）', () => {
+    test('图铺满屏宽，不再被卡片包裹', () => {
+      // 舞台不能是 bt-card：白底 + 圆角 + 外 margin 会把图缩回卡片里。
+      expect(wxml).not.toMatch(/class="[^"]*bt-card[^"]*pin-head-card/)
+      expect(wxml).not.toContain('pin-head-card')
+      const stage = ruleBody(css, '.pin-stage')
+      expect(prop(stage, 'position')).toBe('relative')
+      expect(prop(stage, 'width')).toBe('100%')
+      // 舞台不留横向 margin/padding，图才能贴到屏幕两边。
+      expect(prop(stage, 'margin')).toBe('')
+    })
+
+    test('图片撑满舞台，带底部压暗保证压图文字可读', () => {
+      const img = ruleBody(css, '.pin-stage__img')
+      expect(prop(img, 'position')).toBe('absolute')
+      expect(prop(img, 'width')).toBe('100%')
+      expect(prop(img, 'height')).toBe('100%')
+      // 有图才渲染压暗层：无图空态走柔光底，压暗没有意义。
+      expect(wxml).toMatch(/wx:if="\{\{img\}\}" class="pin-stage__scrim"/)
+      expect(prop(ruleBody(css, '.pin-stage__scrim'), 'background')).not.toBe('')
+    })
+
+    test('名称与开关同一行：名称可伸缩、开关不被压扁', () => {
+      // input 不能省略号，所以超长名字会横滚；靠 gap 留呼吸位而不是挤压开关。
+      const name = ruleBody(css, '.pin-stage__name')
+      expect(prop(name, 'flex')).toBe('1')
+      expect(prop(name, 'min-width')).toBe('0')
+      expect(parseInt(prop(ruleBody(css, '.pin-stage__row'), 'gap'), 10)).toBeGreaterThan(16)
+      expect(prop(ruleBody(css, '.pin-stage__switch'), 'flex-shrink')).toBe('0')
+    })
+
+    test('无图空态有自己的灯泡占位，不依赖有图背景', () => {
+      expect(wxml).toMatch(/wx:if="\{\{!img\}\}" class="pin-stage__placeholder"/)
+      expect(wxml).toContain('pin-stage__placeholder-bulb')
+      expect(prop(ruleBody(css, '.pin-stage--empty::after'), 'background')).not.toBe('')
+    })
+
+    // 沉浸式：图要顶到屏幕最上，代价是原生返回键没了，必须自绘一个。
+    test('关掉原生导航栏，图才能铺到屏幕最顶', () => {
+      const cfg = JSON.parse(fs.readFileSync(path.join(__dirname, '../pages/pin-detail/pin-detail.json'), 'utf8'))
+      expect(cfg.navigationStyle).toBe('custom')
+      // 舞台不能有上边距/上内边距——那会把图顶下来一截。
+      const stage = ruleBody(css, '.pin-stage')
+      expect(prop(stage, 'margin-top')).toBe('')
+      const pageBlock = ruleBody(css, '.page')
+      expect(prop(pageBlock, 'padding').split(/\s+/)[0]).toBe('0')
+    })
+
+    test('自绘返回钮：与胶囊同一行，且绑了返回处理', () => {
+      // navTop 由 onLoad 量胶囊的 top 后内联；缺失时钮会钻到状态栏里。
+      expect(wxml).toMatch(/class="pin-stage__nav"\s+style="top: \{\{navTop\}\}px;"/)
+      expect(wxml).toMatch(/class="pin-stage__back[^"]*"\s+bindtap="onNavBack"/)
+      // 沉浸式下没有原生返回键，这个钮是唯一出路，不能被别的层盖住。
+      const nav = ruleBody(css, '.pin-stage__nav')
+      expect(prop(nav, 'position')).toBe('absolute')
+      expect(num(prop(nav, 'z-index'))).toBeGreaterThan(num(prop(ruleBody(css, '.pin-stage__scrim'), 'z-index')))
+    })
+
+    test('模拟提示条避到胶囊下方（不能与胶囊同高）', () => {
+      // 提示条是通栏的，与胶囊同高会被它压住整段文字。
+      expect(wxml).toMatch(/class="sim-banner-safe"\s+style="padding-top: \{\{bannerTop\}\}px;"/)
+    })
   })
 })

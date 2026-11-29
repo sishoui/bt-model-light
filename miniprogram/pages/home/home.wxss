@@ -1,10 +1,19 @@
 /* 首页（ADR-0027 / #25；design.md §7.2 舞台范式）。
    布局：整幅设备图（不套卡片，图铺满屏宽；名称 / 状态 / 开关 / 亮度压在图上）→ 引脚 2 列网格。 */
 
+/* 模拟提示条的沉浸式避让容器：顶部 padding 由内联 bannerTop 给（胶囊下沿）。
+   提示条整条横过来，不能与胶囊按钮同高，所以让到它下方。
+   提示条本身仍走 sim-banner 组件自带的上边距，容器不额外加。 */
+.sim-banner-safe {
+  display: block;
+}
+
 /* ===== 舞台：铺满屏宽的设备图，信息与控制层压在图上 ===== */
 .hero {
   position: relative;
   width: 100%;
+  /* 沉浸式导航（navigationStyle: custom）：图从屏幕最顶端开始，原生导航栏不占位。
+     vh 现在按整屏算（原先的页面区域已扣掉导航栏），图本身因此比过去高一截。 */
   height: 38vh;
   min-height: 520rpx;
   max-height: 620rpx;
@@ -67,7 +76,10 @@
   pointer-events: none;
 }
 
-/* ===== 舞台顶部：设备名（左）/ 连接状态 + 固件版本（右） ===== */
+/* ===== 舞台顶部：设备名 + 连接状态，与右上角胶囊按钮同一行 =====
+   沉浸式导航（navigationStyle: custom）下这一层自己避让：top 取胶囊的 top，名称区右侧
+   按胶囊宽度让位（headTop / headRight 都由 home.js 量好后内联，测试环境退回 CSS 兜底）。
+   两行：第一行「名称 + 状态胶囊」，第二行「切换 › + 固件版本」。 */
 .hero__head {
   position: absolute;
   top: 0;
@@ -75,19 +87,33 @@
   left: 0;
   z-index: 2;
   display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 16rpx;
-  padding: 28rpx 32rpx 0;
+  flex-direction: column;
+  padding: 4rpx 32rpx 0;
 }
 
+/* 第一行：名称（可收缩）+ 状态胶囊（不被压扁）。
+   名称与胶囊的基线对齐：胶囊自己带 6rpx 内边距，圆心落在名称中线附近最稳。 */
 .hero__title {
-  flex: 1;
+  display: flex;
+  align-items: center;
+  gap: 16rpx;
   min-width: 0;
 }
 
+/* 第二行：切换入口（左）+ 固件版本（右）。
+   固件版本不参与收缩，切换文案先让位。 */
+.hero__sub {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16rpx;
+  margin-top: 2rpx;
+}
+
+/* 名称占满剩余宽度、超长省略；状态胶囊靠右且不被压扁 */
 .hero__name {
-  display: block;
+  flex: 1;
+  min-width: 0;
   overflow: hidden;
   color: var(--bt-color-label);
   font-size: 46rpx;
@@ -106,7 +132,6 @@
 
 .hero__action {
   display: inline-block;
-  margin-top: 4rpx;
   color: var(--bt-color-accent);
   font-size: 24rpx;
   line-height: 32rpx;
@@ -117,20 +142,13 @@
   text-shadow: 0 2rpx 12rpx rgba(0, 0, 0, 0.28);
 }
 
-.hero__meta {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-end;
-  gap: 8rpx;
-  flex-shrink: 0;
-  padding-top: 6rpx;
-}
-
 /* 连接状态胶囊：无图空态跟随即有 token；有图时改纯白玻璃压在图上，
-   两种背景（浅图/深图）都读得清。颜色/底色都走过渡：连上/断开是有过程的。 */
+   两种背景（浅图/深图）都读得清。颜色/底色都走过渡：连上/断开是有过程的。
+   挤在名称右边，所以不参与收缩（名字再长也先截名字，胶囊保持完整）。 */
 .hero__chip {
   display: inline-flex;
   align-items: center;
+  flex-shrink: 0;
   padding: 6rpx 18rpx;
   border-radius: var(--bt-radius-pill);
   background: var(--bt-color-bg-input);
@@ -184,10 +202,12 @@
   text-shadow: 0 2rpx 12rpx rgba(0, 0, 0, 0.28);
 }
 
-/* ===== 无图占位（灯泡 + 提示） ===== */
+/* ===== 无图占位（灯泡 + 提示） =====
+   沉浸式下舞台从屏幕顶起算，顶部信息层（名称 + 切换/状态）压在图上沿，所以占位区
+   从头部下沿开始居中（top 由内联 headTop 给，头部自身高度在这里补），
+   否则灯泡会与设备名挤在同一水平带上。 */
 .hero__placeholder {
   position: absolute;
-  top: 0;
   right: 0;
   bottom: 0;
   left: 0;
@@ -197,6 +217,9 @@
   align-items: center;
   justify-content: center;
   gap: 16rpx;
+  /* 让出顶部信息层的高度（名称 58rpx + 切换/状态行 32rpx + 上内边距 4rpx），
+     灯泡在剩下的空间里居中 */
+  padding-top: 112rpx;
   /* 给底部控制浮层留位置：舞台矮了，留白跟着收，否则灯泡会顶到设备名上 */
   padding-bottom: 160rpx;
 }
