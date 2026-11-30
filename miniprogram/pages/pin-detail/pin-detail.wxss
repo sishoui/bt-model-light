@@ -1593,7 +1593,7 @@
   color: var(--bt-color-accent);
 }
 
-/* 灯珠起始序号：删掉中间一组后，光看组号分不清对应哪段灯带，所以必须露出来 */
+/* 灯珠范围：删掉中间一组后，光看组号分不清对应哪段灯带，所以必须露出来 */
 .group-tile__leds {
   color: var(--bt-color-label-secondary);
   font-size: 18rpx;

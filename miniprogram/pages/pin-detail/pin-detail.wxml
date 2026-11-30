@@ -448,8 +448,8 @@
         <text class="group-config-close" bindtap="onCloseGroupConfig">✕</text>
       </view>
 
-      <!-- 灯组方块：一个方块一个灯组。方块里是组号 + 灯珠起始序号 + 颗数——
-           窄方块放不下长名称（名称在下方输入框里改），但"从第几颗起"必须看得到，
+      <!-- 灯组方块：一个方块一个灯组。方块里是组号 + 灯珠范围 + 颗数——
+           窄方块放不下长名称（名称在下方输入框里改），但灯珠范围必须看得到，
            否则删掉中间一组后光看组号分不清对应哪段灯带。点方块切换当前编辑的灯组。 -->
       <view class="group-tiles">
         <view
@@ -462,7 +462,7 @@
           bindtap="onPickGroup"
         >
           <text class="group-tile__no">{{gi + 1}}</text>
-          <text class="group-tile__leds">{{grp.ledStart === 255 ? '未选' : '起 ' + grp.ledStart}}</text>
+          <text class="group-tile__leds">{{grp.ledStart === 255 ? '未选' : grp.ledStart + '-' + grp.ledEnd}}</text>
           <text class="group-tile__count">{{grp.ledStart === 255 ? '0 颗' : (grp.ledEnd - grp.ledStart + 1) + ' 颗'}}</text>
           <!-- 删除：只有当前组且不止一组时出现。catchtap 拦住冒泡，删的时候不会先切组 -->
           <view

@@ -183,16 +183,16 @@ describe('pin-detail 竖向时间轴布局约束', () => {
     expect(wxml).toMatch(/pick-panel__title">选择灯效/)
   })
 
-  test('配置弹窗灯组方块：显示灯珠起始序号，满 5 组时添加块不渲染', () => {
+  test('配置弹窗灯组方块：显示灯珠范围，满 5 组时添加块不渲染', () => {
     // 方块列表在弹窗内（切换/新增/删除都在这里，引脚页只管切组）。
     expect(wxml).toContain('class="group-tiles"')
     expect(wxml).toMatch(/class="group-tile[^"]*"\s+data-group="\{\{gi\}\}"\s+bindtap="onPickGroup"/)
     const tile = ruleBody(css, '.group-tile')
     expect(prop(tile, 'border-radius')).not.toBe('') // 圆角
     expect(prop(tile, 'height')).not.toBe('') // 方块有明确高度
-    // 方块里三行：组号 + 灯珠起始序号 + 颗数（长名称放不下，归下方输入框）。
+    // 方块里三行：组号 + 灯珠范围 + 颗数（长名称放不下，归下方输入框）。
     expect(wxml).toMatch(/group-tile__no[\s\S]{0,300}group-tile__leds[\s\S]{0,200}group-tile__count/)
-    expect(wxml).toMatch(/group-tile__leds[^>]*>\{\{grp\.ledStart === 255 \? '未选' : '起 ' \+ grp\.ledStart\}\}/)
+    expect(wxml).toMatch(/group-tile__leds[^>]*>\{\{grp\.ledStart === 255 \? '未选' : grp\.ledStart \+ '-' \+ grp\.ledEnd\}\}/)
     // 新增块：虚线 + 加号；满 5 组时整个块 wx:if 掉（不留禁用态。
     expect(wxml).toMatch(/group-tile--add[\s\S]{0,200}onAddGroup/)
     expect(wxml).toMatch(/wx:if="\{\{groups\.length < groupsPerPinMax\}\}"[\s\S]{0,200}group-tile--add/)
