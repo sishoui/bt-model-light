@@ -116,6 +116,12 @@ static const cmd_entry_t CMD_TABLE[] = {
 #define OTA_SUB_COUNT 5
 
 /* ---- effects (effects.csv) ---- */
+/* WS2812 strip effects. Segment 0x01-0x1F;
+   LED module effects live in 0x20-0x3F and are
+   never implemented on this MCU (ADR-0039). */
+#define EFF_SEG_MIN 0x01
+#define EFF_SEG_MAX 0x1F
+
 #define EFF_SOLID            0x01  /* 常亮（纯色常亮） */
 #define EFF_BREATH           0x02  /* 呼吸（亮度正弦变化） */
 #define EFF_BLINK            0x03  /* 闪烁（亮灭切换） */
@@ -231,6 +237,47 @@ static const effect_entry_t EFFECT_TABLE[] = {
     { 0x06, "METEOR", EFF_PARAMS_METEOR },
     { 0x07, "DUAL_GRADIENT", EFF_PARAMS_DUAL_GRADIENT },
     { 0x08, "RHYTHM", EFF_PARAMS_RHYTHM },
+};
+
+/* ---- LED module effects (effects-led.csv, segment 0x20-0x3F) ---- */
+/* Not implemented on this MCU: the module's own firmware renders them.
+   The host only needs the ids and the parameter byte counts to reject a
+   bad WRITE_MODULE_CONFIG up front (half-structure validation, ADR-0039 §7). */
+#define LED_EFF_SEG_MIN 0x20
+#define LED_EFF_SEG_MAX 0x3F
+
+#define LED_EFF_SOLID    0x20  /* 常亮（单通道固定亮度） */
+#define LED_EFF_BLINK    0x21  /* 闪烁（亮灭切换） */
+#define LED_EFF_FADE     0x22  /* 渐变到目标亮度 */
+#define LED_EFF_BREATH   0x23  /* 呼吸（亮度周期性起伏） */
+#define LED_EFF_STROBE   0x24  /* 频闪（周期内闪 N 次） */
+#define LED_EFF_CANDLE   0x25  /* 烛光（随机亮度抖动） */
+#define LED_EFF_CHASE    0x26  /* 流水（亮窗在通道间前进） */
+#define LED_EFF_NAV      0x27  /* 航行灯（通道奇偶两组交替） */
+
+#define LED_EFFECT_COUNT 8
+
+/* LED effect scope: which shape of config the effect drives. */
+typedef enum {
+    LED_SCOPE_CHANNEL = 0,  /* one PWM channel */
+    LED_SCOPE_MODULE = 1,   /* whole module; per-channel entries are ignored */
+} led_effect_scope_t;
+
+typedef struct {
+    uint8_t effect_id;
+    uint8_t param_len;        /* must equal the params[] byte count */
+    led_effect_scope_t scope;
+} led_effect_entry_t;
+
+static const led_effect_entry_t LED_EFFECT_TABLE[] = {
+    { 0x20, 1, LED_SCOPE_CHANNEL },
+    { 0x21, 5, LED_SCOPE_CHANNEL },
+    { 0x22, 3, LED_SCOPE_CHANNEL },
+    { 0x23, 5, LED_SCOPE_CHANNEL },
+    { 0x24, 4, LED_SCOPE_CHANNEL },
+    { 0x25, 3, LED_SCOPE_CHANNEL },
+    { 0x26, 5, LED_SCOPE_MODULE },
+    { 0x27, 4, LED_SCOPE_MODULE },
 };
 
 /* ---- crc (impl: firmware/src/protocol_parser.c) ---- */
