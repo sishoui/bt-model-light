@@ -143,6 +143,12 @@ if (level > 0 && duty == 0) duty = 1
 2. **无故障检测**。模块没插/线断/跑飞，主板一律不知情，用户看到"灯不亮"。
 3. **无能力上报**。`channel_count` 由配置静态声明；换板后旧配置可能越界，主板校验必须用协议上限而非描述符值。
 4. **不继承整机亮度以外的设备级状态**（如未来若加"云端同步亮度"，需同步扩 STATE 帧）。
+5. **模块 Flash 余量比初估小得多**。共享核心实测 6500 B（8 KB 的 79%，见
+   `protocol/module-frame-spec.md` §13.5），留给 UART ISR + PWM 初始化 + tick 主循环约 1.7 KB。
+   初估的"约 2.4 KB / 30%"已作废。若 #45 的外壳超预算，优先手段是砍效果，而不是降优化等级
+   （已经用了 `OPTIMIZE(8,SIZE)`）。
+6. **内存模型必须是 LARGE**。`mc_config_t` 192 B + `mc_playback_t` 210 B 装不进 SMALL 的 128 B DATA。
+   实测 LARGE 下 xdata 412 B，1 KB SRAM 够用；若器件实测无 XRAM 则需重做数据结构。
 
 ## 备选（及其被否原因）
 
@@ -164,6 +170,9 @@ if (level > 0 && duty == 0) duty = 1
    `firmware-module/include/module_protocol_gen.h`（C89/ASCII，宏而非表）、
    `miniprogram/utils/protocol_gen.js`（两套表）；段边界、长度和与重复 ID 由生成期断言兜底。
 3. 主固件：模块链路编码器 + TX 驱动 + `/modules.bin`（可用第二个 USB-TTL 抓帧独立验证，不依赖 STC 存在）。
-4. 模块固件：Keil C51 工程，先跑通 SOLID/BREATH/BLINK。
-5. 小程序：引脚类型 + 模块通道编辑器。
-6. 真机 smoke test（见 `docs/smoke-test.md` 第九节）。
+4. ~~共享纯 C 核心：帧编解码 / CRC8 / 8 个效果 / gamma~~（已完成，见 #42）：
+   `firmware-module/core/`，Keil 与 native 编译同一份源码，Unity 用例进 CI（数量见 `pio test` 输出）；
+   Keil 编译验证与实测 code size 见 `firmware-module/README.md`。
+5. 模块固件：Keil C51 工程外壳（UART ISR + 4 路 PWM + 主循环），链接第 4 步的核心。
+6. 小程序：引脚类型 + 模块通道编辑器。
+7. 真机 smoke test（见 `docs/smoke-test.md` 第九节）。

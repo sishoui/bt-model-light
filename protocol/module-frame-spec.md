@@ -232,15 +232,19 @@ STATE 帧 7 B（含帧头），8 模块一轮 56 B ≈ 15 ms，便宜两个数�
 |---|---|
 | 编译器 | **Keil C51**（用户已有授权；评估版 2 KB 代码上限不够用，须正版） |
 | 器件 | STC8G1K08A（SOP8）；Keil 里选 **STC8G 系列**或最近的 8051 通用器件 + 手工维护 SFR 头（`STC8G.H` 由 STC-ISP 导出） |
-| 内存模型 | `--model-small`（**未核实 SRAM 是 1 KB 还是 1.2 KB** 前不要用 medium/large） |
-| 优化 | `-O2` 起；Flash 超 8 KB 再降级 |
+| 内存模型 | **`LARGE`**（实测：`mc_config_t` 192 B + `mc_playback_t` 210 B，SMALL 的 128 B DATA 装不下，BL51 直接 `ADDRESS SPACE OVERFLOW`；LARGE 下 xdata 412 B / 1 KB SRAM）。原定 small 已被实测推翻，见 §13.5 |
+| 优化 | **`OPTIMIZE(8,SIZE)`**（实测 core：O2 9571 B → O4 7362 B → O8 6500 B，差 3 KB。O2 起手会直接超预算） |
 | 产物 | `.hex`（STC-ISP 直接烧录） |
 | ICU 依赖 | 一个都不用（`printf`/`sprintf` 会吃 1–2 KB） |
 | 浮点 | **禁止**（`float` 会让代码与 RAM 同时爆；全部定点） |
 
 **不进 PlatformIO CI**：Keil 工程无法在 GitHub Actions 上编译（授权 + Windows）。
 因此模块固件的验证方式只有两条：**编译后的 code size 实测** + **真机 smoke test**。
-这意味着模块侧的单元测试缺失，所有效果必须在真机上逐个视觉验收（`docs/smoke-test.md` 第九节）。
+
+但**共享核心例外**：`firmware-module/core/` 是纯 C，同时被 Keil 与主控 native 环境编译，
+所以帧编解码、CRC8、8 个效果、gamma、交叉淡入都有 CI 覆盖
+（`firmware/test/test_module_core`，用例全绿，数量见 `pio test` 输出）。未覆盖的只剩 ISR 与 PWM 寄存器写入，
+仍须在真机上逐个视觉验收（`docs/smoke-test.md` 第九节）。
 
 ### 13.2 烧录
 
@@ -272,6 +276,25 @@ STATE 帧 7 B（含帧头），8 模块一轮 56 B ≈ 15 ms，便宜两个数�
 24 MHz 的 1T 8051 是 24000 周期/ms，4 次更新/ms → **每次约 6000 周期**，余量充足。
 （真正的约束不在 tick 本身：UART 中断在 38400 下每字节约 260 µs 一次，若在中断里解析帧会长时间占用 CPU。
 所以约定**中断只收字节进环形缓冲，解析在主循环做**。）
+
+### 13.5 共享核心实测（2026-12-02，Keil C51 V9.55）
+
+`firmware-module/core/` 的每个 `.c` 用 `C51 --model LARGE --opt 8` 编译、`BL51` 链接的实测值：
+
+| 模块 | code (B) | 内容 |
+|---|---|---|
+| `mc_frame` | 617 | 帧编解码 + CRC8 |
+| `mc_step` | 2189 | CONFIG / STEP / STATE 负载（含共用步骤解析器） |
+| `mc_effect` | 2189 | 8 个效果 + gamma + 亮度合成 + 33 B 正弦表 |
+| `mc_playback` | 1505 | 步时钟 + 交叉淡入 |
+| **合计** | **6500** | 8 KB 的 **79%** |
+
+- **剩余约 1.7 KB** 留给 §13.4 的 UART ISR + PWMA 初始化 + tick 主循环。
+- **原估算（约 2.4 KB / 30%）已作废**——实测是它的 2.7 倍。原因是 8 个效果各自的参数
+  钳位与分支远比"每效果 150–220 B"估得多。
+- 若要往下抠：`mc_step` 与 `mc_effect` 是大头。可行手段是把参数钳位的上下界改成
+  `#if` 可选（信任主控已校验），但那会把校验责任推回不可靠的一侧，**不建议**。
+- 复现：`python firmware-module/keil-verify/build.py`
 
 ## 14. 不在本规范内的事
 

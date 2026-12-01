@@ -5,6 +5,15 @@ __pycache__/
 firmware/.pio/
 firmware/.vscode/
 
+# Keil C51 编译产物（firmware-module/keil-verify/，见该目录 README）
+firmware-module/keil-verify/build/
+firmware-module/**/*.obj
+firmware-module/**/*.OBJ
+firmware-module/**/*.lst
+firmware-module/**/*.LST
+firmware-module/**/*.hex
+firmware-module/**/*.HEX
+
 # Node / Jest artifacts (miniprogram/)
 miniprogram/node_modules/
 miniprogram/coverage/

@@ -1,0 +1,10 @@
+{
+    "name": "mc_core",
+    "version": "0.1.0",
+    "description": "Shared pure-C core for the peripheral module link: frame codec, CRC8, LED effects, gamma. Compiled by Keil C51 (module firmware) and by the host native tests.",
+    "license": "MIT",
+    "build": {
+        "srcDir": "src",
+        "includeDir": "include"
+    }
+}
