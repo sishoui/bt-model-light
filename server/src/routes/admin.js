@@ -9,6 +9,7 @@ const { ok, fail, handleError, audit, pageQuery, strField, intField, SEARCH_MAX 
 const models = require('../models')
 const auth = require('../auth')
 const telemetry = require('../telemetry')
+const { PRESET_SCOPES } = require('./presets')
 
 // 概览页一次要的指标（前端不硬编码，这里集中声明）。
 const OVERVIEW_SERIES = ['app.launch', 'user.login.ok', 'ble.connect.ok', 'config.write', 'error']
@@ -232,6 +233,62 @@ function installAdminRoutes(app, ctx) {
       const { page, size, offset } = pageQuery(req.query, { defaultSize: 50 })
       const result = models.listAudit(db, { limit: size, offset })
       return ok(res, { page, size, total: result.total, items: result.items })
+    } catch (err) {
+      handleError(res, err, log)
+    }
+  })
+
+  // GET /admin/presets?status=&scope=&keyword=&page=&size=
+  // 默认同时出 public 与 removed（审核线索与下架都在这一页看）。
+  app.get('/admin/presets', (req, res) => {
+    const session = requireAdmin(req, res)
+    if (!session) return
+    try {
+      const { page, size, offset } = pageQuery(req.query)
+      const status = strField(req.query.status, { max: 16 }) || ''
+      if (status && status !== 'public' && status !== 'removed') {
+        return fail(res, 400, 'INVALID_PARAMETER', '状态非法')
+      }
+      const scope = strField(req.query.scope, { max: 16 }) || ''
+      if (scope && !PRESET_SCOPES.includes(scope)) {
+        return fail(res, 400, 'INVALID_PARAMETER', '预设级别非法')
+      }
+      const keyword = strField(req.query.keyword, { max: SEARCH_MAX, allowEmpty: true }) || ''
+      const result = models.searchPresets(db, { status, scope, keyword, limit: size, offset })
+      return ok(res, { page, size, total: result.total, items: result.items })
+    } catch (err) {
+      handleError(res, err, log)
+    }
+  })
+
+  // PATCH /admin/presets/:id { action: 'remove' | 'restore' } → { preset }
+  app.patch('/admin/presets/:id', (req, res) => {
+    const session = requireAdmin(req, res)
+    if (!session) return
+    try {
+      const id = intField(req.params.id, { min: 1 })
+      if (!id) return fail(res, 400, 'INVALID_PARAMETER', '预设 id 非法')
+      const action = strField(req.body && req.body.action, { max: 16 })
+      if (action !== 'remove' && action !== 'restore') {
+        return fail(res, 400, 'INVALID_PARAMETER', '操作非法')
+      }
+      const preset = models.findPresetById(db, id)
+      if (!preset) return fail(res, 404, 'NOT_FOUND', '预设不存在')
+      const next = models.setPresetStatus(
+        db,
+        id,
+        action === 'remove' ? 'removed' : 'public',
+        Math.floor(Date.now() / 1000),
+      )
+      audit(
+        db,
+        `admin:${session.user.id}`,
+        action === 'remove' ? 'preset.remove' : 'preset.restore',
+        `preset:${id}`,
+        { name: preset.name, scope: preset.scope, authorId: preset.authorId },
+        req.ip || '',
+      )
+      return ok(res, { preset: next })
     } catch (err) {
       handleError(res, err, log)
     }

@@ -1,3 +1,5 @@
+@import "../../styles/timeline.wxss";
+
 /* 引脚配置详情页样式（ADR-0027 / #27 / T7；design.md §7.3 工具页范式）。
    柔光通透语言：白卡 + 大圆角 + 极轻阴影，控件走药丸/tint 底。
    阶段区是竖向时间轴：左列细轴（时刻 + 时长圆点 + 连线），右侧每段一张可编辑卡片。
@@ -11,13 +13,20 @@
   padding: 0 0 220rpx;
 }
 
-/* 同步状态条：syncing/synced/failed/local 四态，idle 不显示。
-   四态共用同一节点、只换文案与颜色——颜色走过渡，文案变化不至于"闪"。 */
+/* 模拟提示条的沉浸式避让容器：顶部 padding 由内联 bannerTop 给（胶囊下沿）。
+   提示条整条横过来，不能与胶囊按钮同高。 */
+.sim-banner-safe {
+  display: block;
+}
+
+/* 同步状态条（压在舞台图下缘）：syncing/synced/failed/local 四态，idle 不显示。
+   四态共用同一节点、只换文案与颜色——颜色走过渡，文案变化不至于"闪"。
+   压图无底板，靠 text-shadow 保证可读；有图时整体改白字。 */
 .sync-bar {
-  padding: 10rpx 40rpx;
+  margin-bottom: 6rpx;
   color: var(--bt-color-label-tertiary);
-  font-size: 24rpx;
-  line-height: 1.4;
+  font-size: 22rpx;
+  line-height: 30rpx;
   transition: color var(--bt-dur) var(--bt-ease-out), opacity var(--bt-dur) var(--bt-ease-out);
 }
 
@@ -41,124 +50,393 @@
   color: var(--bt-color-label-tertiary);
 }
 
-/* ===== 顶部信息卡：引脚图 + 名称 + 灯组选择 ===== */
-.pin-head-card {
-  padding: 28rpx;
+/* 有图时压图：整条改白字 + 轻投影（深色失败态保持危险色，靠投影仍读得清） */
+.pin-stage--filled .sync-bar--syncing {
+  color: rgba(255, 255, 255, 0.92);
+  text-shadow: 0 2rpx 10rpx rgba(0, 0, 0, 0.45);
 }
 
-.pin-head {
-  display: flex;
-  align-items: center;
-  gap: 24rpx;
+.pin-stage--filled .sync-bar--synced,
+.pin-stage--filled .sync-bar--local {
+  color: rgba(255, 255, 255, 0.76);
+  text-shadow: 0 2rpx 10rpx rgba(0, 0, 0, 0.45);
 }
 
-.pin-head__img {
-  flex-shrink: 0;
-  width: 128rpx;
-  height: 128rpx;
-  border-radius: var(--bt-radius-inner);
-  background: var(--bt-color-bg-sunken);
+.pin-stage--filled .sync-bar--failed {
+  color: #ff8a8d;
+  text-shadow: 0 2rpx 10rpx rgba(0, 0, 0, 0.45);
 }
 
-.pin-head__info {
-  flex: 1;
-  min-width: 0;
+/* ===== 顶部舞台：引脚图铺满屏宽，不套卡片（与首页舞台同一语汇） =====
+   名称/引脚号/开关压在图上。图的高度比首页矮一档：这一页的主体是下面的时间轴，
+   顶部只用来认"这是哪个引脚"。 */
+.pin-stage {
+  position: relative;
+  width: 100%;
+  height: 34vh;
+  min-height: 440rpx;
+  max-height: 540rpx;
+  overflow: hidden;
+  background: var(--bt-color-bg-elevated);
 }
 
-.pin-head__name {
-  height: 60rpx;
-  color: var(--bt-color-label);
-  font-size: 38rpx;
-  line-height: 60rpx;
-  font-weight: 700;
+/* 无图空态：白底 + 品牌柔光，与首页 .hero--empty 一致 */
+.pin-stage--empty {
+  background: var(--bt-color-bg-elevated);
 }
 
-.pin-head__placeholder {
-  color: var(--bt-color-label-quaternary);
+.pin-stage--empty::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  background: var(--bt-stage-glow);
+  pointer-events: none;
 }
 
-/* 开关行：引脚号（左）+ switch（右） */
-.pin-head__switch-row {
+/* 图片撑满舞台（aspectFill 居中裁切，上下不留白）。
+   换图时淡入——关键帧与首页同名但各页各写一份：关键帧不跨页面共享。 */
+.pin-stage__img {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+  animation: pin-stage-img-in var(--bt-dur-slow) var(--bt-ease-out) both;
+}
+
+@keyframes pin-stage-img-in {
+  from {
+    opacity: 0;
+    transform: scale(1.04);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+/* 渐变压暗：顶部托住返回钮、底部托住名称/开关；中段透明露出图片主体 */
+.pin-stage__scrim {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  z-index: 1;
+  background: linear-gradient(
+    180deg,
+    rgba(0, 0, 0, 0.34) 0%,
+    rgba(0, 0, 0, 0.08) 22%,
+    rgba(0, 0, 0, 0) 40%,
+    rgba(0, 0, 0, 0.16) 62%,
+    rgba(0, 0, 0, 0.52) 100%
+  );
+  pointer-events: none;
+}
+
+/* ===== 顶栏：返回钮，与右上角胶囊同一行 =====
+   沉浸式导航没有原生返回键，这个圆钮替代它。top 由 onLoad 量好内联（navTop）。 */
+.pin-stage__nav {
+  position: absolute;
+  left: 0;
+  /* 右沿的 px 值由 JS 内联（navRight = 屏宽 − 胶囊左沿 + 8）：「预设」钮与原生
+     胶囊同一水平带，只能停在胶囊左边。这里给 32rpx 只是首帧兜底，
+     真机上以 onLoad 量到的值为准（见 pin-detail.js 的 _measureNavSafeArea）。 */
+  right: 32rpx;
+  z-index: 3;
+  padding: 0 0 0 32rpx;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  margin-top: 4rpx;
 }
 
-.pin-head__pin-no {
+/* 舞台右上「预设」钮：与返回钮同一行的玻璃胶囊 */
+.pin-stage__preset {
+  height: 64rpx;
+  padding: 0 24rpx;
+  border-radius: var(--bt-radius-pill);
+  background: rgba(255, 255, 255, 0.86);
+  box-shadow: 0 2rpx 12rpx rgba(0, 0, 0, 0.18);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  color: #1f2937;
+  font-size: 24rpx;
+  line-height: 64rpx;
+  font-weight: 600;
+}
+
+/* 玻璃圆钮：浅图/深图上都读得清，与首页抠图层的语汇一致 */
+.pin-stage__back {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 64rpx;
+  height: 64rpx;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.86);
+  box-shadow: 0 2rpx 12rpx rgba(0, 0, 0, 0.18);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+}
+
+/* 返回箭头：纯 CSS 折角（左尖），随 currentColor 变色 */
+.pin-stage__back-arrow {
+  width: 18rpx;
+  height: 18rpx;
+  margin-left: 6rpx;
+  border-left: 4rpx solid #1f2937;
+  border-bottom: 4rpx solid #1f2937;
+  border-radius: 2rpx;
+  transform: rotate(45deg);
+}
+
+/* 无图占位：灯泡 + 提示，居中偏上（底部要留给名称行） */
+/* 无图占位：灯泡 + 提示。沉浸式下舞台从屏幕最顶起算，顶部有返回钮，
+   所以占位块要避开那条顶栏（padding-top 让出返回钮那一行），
+   否则灯泡会跟返回钮挤在同一水平带上。 */
+.pin-stage__placeholder {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 16rpx;
+  /* 顶：返回钮那一行（64rpx 钮 + 上下余量）；底：名称/开关那两行 */
+  padding-top: 120rpx;
+  padding-bottom: 150rpx;
+}
+
+.pin-stage__placeholder-bulb {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 120rpx;
+  height: 120rpx;
+  border-radius: 50%;
+  background: var(--bt-color-bg-elevated);
+  box-shadow: var(--bt-shadow-raised);
+  color: var(--bt-color-label-tertiary);
+}
+
+.pin-stage__placeholder-text {
   color: var(--bt-color-label-tertiary);
   font-size: 24rpx;
   line-height: 34rpx;
 }
 
-/* 灯组选择：药丸容器内嵌 picker + 配置按钮 */
-.group-select {
+/* 底部：名称 + 开关同一行，引脚号挂在下边。
+   名称可编辑（input），所以它必须是行内可伸缩的那个，开关不被压扁。 */
+.pin-stage__foot {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  z-index: 2;
+  padding: 0 32rpx 28rpx;
+}
+
+/* 名称与开关的间隔：input 不支持省略号，超长名字会在框内横向滚动，
+   留 24rpx 呼吸位，字不会贴到开关上。 */
+.pin-stage__row {
   display: flex;
   align-items: center;
-  gap: 12rpx;
-  margin-top: 24rpx;
+  gap: 24rpx;
 }
 
-.group-select__value {
+/* 名称：46rpx/700 与首页设备名同阶；input 默认透明底，压图时只留字 */
+.pin-stage__name {
   flex: 1;
   min-width: 0;
+  height: 64rpx;
+  color: var(--bt-color-label);
+  font-size: 46rpx;
+  line-height: 64rpx;
+  font-weight: 700;
+  letter-spacing: -0.5rpx;
+}
+
+/* 开关缩到 0.8 压图不抢视觉，热区仍按原尺寸 */
+.pin-stage__switch {
+  flex-shrink: 0;
+  transform: scale(0.8);
+  transform-origin: right center;
+}
+
+/* 有图时白字 + 极轻投影（与首页舞台同一套压图语汇） */
+.pin-stage--filled .pin-stage__name {
+  color: #ffffff;
+  text-shadow: 0 2rpx 12rpx rgba(0, 0, 0, 0.28);
+}
+
+/* 名称的占位文案：无图用 ink 灰，有图改半透明白（压图时才读得清） */
+.pin-stage__placeholder-name {
+  color: var(--bt-color-label-quaternary);
+}
+
+.pin-stage--filled .pin-stage__placeholder-name {
+  color: rgba(255, 255, 255, 0.6);
+}
+
+/* 引脚号：名称下方一行小字 */
+.pin-stage__pin-no {
+  display: block;
+  color: var(--bt-color-label-tertiary);
+  font-size: 24rpx;
+  line-height: 34rpx;
+}
+
+.pin-stage--filled .pin-stage__pin-no {
+  color: rgba(255, 255, 255, 0.82);
+  text-shadow: 0 2rpx 10rpx rgba(0, 0, 0, 0.45);
+}
+
+/* ===== 灯组：标题行 + 同一行等分撑满的卡片 =====
+   所有灯组排在一行、等分屏宽：1 个占满整行，5 个各占 1/5，中间不留空槽。
+   切成 flex + flex:1 而不是 grid 固定 5 列——灯组数会随增删变化，
+   固定列数会在只有 1 组时把卡挤在左边一小格。
+   卡内是序号 + 名称 + 灯珠区间三行，当前组 accent 描边 + tint 底。 */
+.group-head {
   display: flex;
   align-items: center;
-  height: 96rpx;
-  padding: 0 24rpx;
-  border-radius: var(--bt-radius-pill);
-  background: var(--bt-color-bg-input);
-  box-sizing: border-box;
-  transition: background-color var(--bt-dur) var(--bt-ease-out);
+  margin: 32rpx 32rpx 0;
 }
 
-.group-select__value:active {
-  background: var(--bt-color-gray-5);
-}
-
-.group-select__text {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  justify-content: center;
-}
-
-.group-select__name {
-  overflow: hidden;
+.group-head__title {
   color: var(--bt-color-label);
   font-size: 30rpx;
   line-height: 40rpx;
   font-weight: 600;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
-.group-select__range {
+/* 组数：弱化小字，让「还能再加几组」不用进弹窗才看得到 */
+.group-head__count {
+  flex: 1;
+  margin-left: 12rpx;
   color: var(--bt-color-label-tertiary);
   font-size: 22rpx;
   line-height: 30rpx;
 }
 
-.group-select__arrow {
+/* 「配置」：增删灯组 + 改当前组名称/灯珠范围。tint 胶囊 */
+.group-head__config {
   flex: 0 0 auto;
-  margin-left: 12rpx;
-  color: var(--bt-color-label-tertiary);
-  font-size: 18rpx;
-  line-height: 28rpx;
-}
-
-.group-select__config {
-  flex: 0 0 auto;
-  height: 96rpx;
-  padding: 0 32rpx;
+  height: 56rpx;
+  padding: 0 28rpx;
   border-radius: var(--bt-radius-pill);
   background: var(--bt-color-accent-soft);
   color: var(--bt-color-accent);
-  font-size: 28rpx;
-  line-height: 96rpx;
+  font-size: 24rpx;
+  line-height: 56rpx;
   font-weight: 600;
+}
+
+/* 灯组标题行的「预设」：与「配置」同一套胶囊，但用中性色区分主次
+   （配置是常用动作，预设是低频）。 */
+.group-head__preset {
+  flex: 0 0 auto;
+  height: 56rpx;
+  padding: 0 24rpx;
+  margin-right: 12rpx;
+  border-radius: var(--bt-radius-pill);
+  background: var(--bt-color-bg-input);
+  color: var(--bt-color-label-secondary);
+  font-size: 24rpx;
+  line-height: 56rpx;
+  font-weight: 600;
+}
+
+/* 一行等分：每张卡 flex:1，1 张就吃满整行，5 张各占 1/5 */
+.group-row {
+  display: flex;
+  align-items: stretch;
+  gap: 12rpx;
+  margin: 12rpx 32rpx 0;
+}
+
+/* 灯组卡：序号 + 名称 + 灯珠区间纵向三行，内容居中。
+   min-width: 0 让卡能被 5 等分压缩（flex 子项默认不吃缩），
+   名称/区间再靠 ellipsis 收尾，长名不撑破整行。 */
+.group-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  flex: 1;
+  min-width: 0;
+  gap: 2rpx;
+  padding: 14rpx 8rpx;
+  border-radius: var(--bt-radius-inner);
+  background: var(--bt-color-bg-elevated);
+  box-shadow: var(--bt-shadow-card);
   box-sizing: border-box;
+  /* 切组时只有两张卡换态：底色/描边过渡，避免一帧变框 */
+  transition: background-color var(--bt-dur) var(--bt-ease-out),
+    box-shadow var(--bt-dur) var(--bt-ease-out);
+}
+
+/* 当前组：品牌色描边 + tint 底（与灯效面板的选中磁贴同一语汇）。
+   阴影要连卡片那层一起留着——只写 inset 会把卡"压平"，整行不在同一平面。 */
+.group-card--on {
+  background: var(--bt-color-accent-soft);
+  box-shadow: inset 0 0 0 2rpx var(--bt-color-accent), var(--bt-shadow-card);
+}
+
+/* 序号：与时间轴卡头的序号胶囊同语汇（小圆 + 数字），一眼对上正在编的是哪组 */
+.group-card__no {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  width: 32rpx;
+  height: 32rpx;
+  border-radius: 50%;
+  background: var(--bt-color-bg-input);
+  color: var(--bt-color-label-secondary);
+  font-size: 20rpx;
+  line-height: 1;
+  font-weight: 600;
+  transition: background-color var(--bt-dur) var(--bt-ease-out),
+    color var(--bt-dur) var(--bt-ease-out);
+}
+
+.group-card--on .group-card__no {
+  background: var(--bt-color-accent);
+  color: #ffffff;
+}
+
+.group-card__name {
+  overflow: hidden;
+  max-width: 100%;
+  color: var(--bt-color-label);
+  font-size: 24rpx;
+  line-height: 32rpx;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.group-card--on .group-card__name {
+  color: var(--bt-color-accent);
+}
+
+.group-card__range {
+  overflow: hidden;
+  max-width: 100%;
+  color: var(--bt-color-label-tertiary);
+  font-size: 18rpx;
+  line-height: 26rpx;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 /* ===== 通用行：标签 + 控件 ===== */
@@ -324,973 +602,8 @@
   color: var(--bt-color-label-quaternary);
 }
 
-/* ===== 竖向时间轴：左轴（时刻 + 时长圆点 + 连线）+ 右侧段卡片 ===== */
-.timeline {
-  margin: 16rpx 32rpx 0;
-}
-
-.tl-row {
-  display: flex;
-  align-items: stretch;
-}
-
-/* 左轴列：撑满行高，连线才能连到下一节点 */
-.tl-axis {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  flex: 0 0 auto;
-  width: 92rpx;
-}
-
-.tl-axis__time {
-  color: var(--bt-color-label-tertiary);
-  font-size: 20rpx;
-  line-height: 26rpx;
-  /* 上边距对齐卡片内序号行，圆点与卡片标题同高 */
-  margin-top: 30rpx;
-}
-
-/* 时长圆点：细边圆环，环内是秒数；点它展开时长刻度轴。
-   环色由内联 style 注入（该段首个灯效主题色），空阶段无内联色 → 走灰环。 */
-.tl-axis__dot {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  flex: 0 0 auto;
-  width: 56rpx;
-  height: 56rpx;
-  margin-top: 8rpx;
-  border-radius: 50%;
-  border: 2rpx solid var(--bt-color-gray-3);
-  background: var(--bt-color-bg-elevated);
-  box-sizing: border-box;
-  transition: border-color var(--bt-dur) var(--bt-ease-out), background-color var(--bt-dur) var(--bt-ease-out);
-}
-
-.tl-axis__dot--on {
-  background: var(--bt-color-accent-soft);
-  border-color: var(--bt-color-accent);
-}
-
-.tl-axis__duration {
-  color: var(--bt-color-label-secondary);
-  font-size: 22rpx;
-  line-height: 1;
-  font-weight: 600;
-}
-
-.tl-axis__dot--on .tl-axis__duration {
-  color: var(--bt-color-accent);
-}
-
-/* 连线：从圆点下方一直拉到行底，下一行的圆点接上 */
-.tl-axis__line {
-  flex: 1;
-  width: 2rpx;
-  min-height: 24rpx;
-  margin-top: 6rpx;
-  background: var(--bt-color-separator);
-}
-
-/* 阶段卡片本身：切换灯组时会整列重建，淡入一次避免"闪一下"；
-   内容变化（加/删图层）靠内部 .layer-row 的高度过渡，不重播整卡动画。 */
-.tl-card {
-  flex: 1;
-  min-width: 0;
-  margin: 12rpx 0 20rpx 8rpx;
-  padding: 20rpx 24rpx 24rpx;
-  border-radius: var(--bt-radius-card);
-  background: var(--bt-color-bg-elevated);
-  box-shadow: var(--bt-shadow-card);
-  animation: bt-rise-in var(--bt-dur-slow) var(--bt-ease-out) both;
-  /* 按时间轴顺序错峰出现（行号 → --row-delay），像逐段推进 */
-  animation-delay: var(--row-delay, 0s);
-}
-
-/* 新增阶段的强调动画保持原有语义（enterIndex 驱动），但不叠加位移以外的属性。 */
-.tl-card--enter {
-  animation: tl-card-in var(--bt-dur) var(--bt-ease-out) both;
-}
-
-@keyframes tl-card-in {
-  from {
-    opacity: 0;
-  }
-  to {
-    opacity: 1;
-  }
-}
-
-/* 卡头：序号 + 名称 + 上移/下移/删除 */
-.tl-card__head {
-  display: flex;
-  align-items: center;
-  gap: 8rpx;
-}
-
-.tl-card__no {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  flex: 0 0 auto;
-  width: 40rpx;
-  height: 40rpx;
-  border-radius: 50%;
-  background: var(--bt-color-accent-soft);
-  color: var(--bt-color-accent);
-  font-size: 22rpx;
-  line-height: 1;
-  font-weight: 600;
-}
-
-.tl-card__name {
-  flex: 1;
-  min-width: 0;
-  height: 56rpx;
-  color: var(--bt-color-label);
-  font-size: 30rpx;
-  line-height: 56rpx;
-  font-weight: 600;
-}
-
-/* 上移/下移：56rpx 热区，到顶/到底置灰但仍占位（不打乱卡头布局） */
-.tl-card__move {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  flex: 0 0 auto;
-  width: 56rpx;
-  height: 56rpx;
-  border-radius: 50%;
-  background: var(--bt-color-bg-input);
-  color: var(--bt-color-label-secondary);
-  font-size: 26rpx;
-  line-height: 1;
-  /* 换阶段顺序后首/末项会进出禁用态：描边淡出比直接变灰自然 */
-  transition: color var(--bt-dur) var(--bt-ease-out), opacity var(--bt-dur) var(--bt-ease-out);
-}
-
-.tl-card__move--off {
-  color: var(--bt-color-label-quaternary);
-  opacity: 0.5;
-}
-
-.tl-card__del {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  flex: 0 0 auto;
-  width: 56rpx;
-  height: 56rpx;
-  border-radius: 50%;
-  background: var(--bt-color-danger-soft);
-  color: var(--bt-color-danger);
-  font-size: 24rpx;
-  line-height: 1;
-}
-
-/* ===== 图层：纵向一列 ===== */
-.layer-list {
-  margin-top: 12rpx;
-}
-
-.layer-row {
-  position: relative;
-  margin-top: 12rpx;
-  padding: 18rpx 20rpx 20rpx;
-  border-radius: var(--bt-radius-inner);
-  background: var(--bt-color-bg-sunken);
-  /* 空槽 ↔ 已配置：底色淡出，虚线描边由 ::after 淡入。
-     描边不用 border 的原因：加 2rpx border 会让已配置行的内容宽度少 4rpx，
-     换态那一帧整行重排；描边叠在盒子上则零布局影响。 */
-  transition: background-color var(--bt-dur) var(--bt-ease-out);
-}
-
-/* 空槽的虚线框：绝对定位描边，不参与布局 */
-.layer-row::after {
-  content: '';
-  position: absolute;
-  top: 0;
-  right: 0;
-  bottom: 0;
-  left: 0;
-  border: 2rpx dashed var(--bt-color-accent-soft-2);
-  border-radius: var(--bt-radius-inner);
-  opacity: 0;
-  pointer-events: none;
-  transition: opacity var(--bt-dur) var(--bt-ease-out);
-}
-
-/* 空槽：透明底 + 虚线描边，视觉上比占用槽轻一档 */
-.layer-row--empty {
-  background: transparent;
-}
-
-.layer-row--empty::after {
-  opacity: 1;
-}
-
-/* 图层内容的两套形态：各自常驻、用高度互斥展开。
-   grid-template-rows 0fr ↔ 1fr 的写法与数字轴同源（见 .gauge-slot），
-   内层 overflow:hidden 保证收起时不"露头"。 */
-.layer-row__content {
-  display: grid;
-  grid-template-rows: 0fr;
-  opacity: 0;
-  transition: grid-template-rows var(--bt-dur-slow) var(--bt-ease-in-out),
-    opacity var(--bt-dur) var(--bt-ease-out);
-}
-
-.layer-row__content--open {
-  grid-template-rows: 1fr;
-  opacity: 1;
-}
-
-.layer-row__inner {
-  min-height: 0;
-  overflow: hidden;
-}
-
-.layer-row__head {
-  display: flex;
-  align-items: center;
-  gap: 12rpx;
-}
-
-.layer-row__title {
-  flex: 0 0 auto;
-  color: var(--bt-color-label-tertiary);
-  font-size: 22rpx;
-  line-height: 32rpx;
-}
-
-/* 灯效磁贴：方框 + 图标 + 名称，整块可点（换灯效）。
-   主题色由内联 style 注入 --tile-color（灯效 id → 主题色）。 */
-.effect-tile {
-  display: flex;
-  align-items: center;
-  gap: 10rpx;
-  flex: 1;
-  min-width: 0;
-  max-width: 100%;
-  height: 72rpx;
-  padding: 0 18rpx;
-  border-radius: var(--bt-radius-inner);
-  background: var(--bt-color-bg-elevated);
-  box-shadow: var(--bt-shadow-card);
-  box-sizing: border-box;
-  overflow: hidden;
-  /* 空槽时磁贴要"缩进去"而不是消失：max-width / padding 一起收。
-     用 wx:if 的话节点被销毁，缩回的过程根本不存在。 */
-  transition: box-shadow var(--bt-dur) var(--bt-ease-out),
-    background-color var(--bt-dur) var(--bt-ease-out),
-    max-width var(--bt-dur-slow) var(--bt-ease-in-out),
-    padding var(--bt-dur-slow) var(--bt-ease-in-out),
-    opacity var(--bt-dur) var(--bt-ease-out);
-}
-
-/* 空槽：磁贴收纳（宽度归零 + 淡出），点击也自然失效。
-   gap 也要收，否则图标与文字之间会留一条缝。 */
-.effect-tile--gone {
-  gap: 0;
-  max-width: 0;
-  padding-left: 0;
-  padding-right: 0;
-  opacity: 0;
-  pointer-events: none;
-}
-
-/* 触点反馈：按下时内描边（不位移，避免卡内元素抖动） */
-.effect-tile:active {
-  background: var(--bt-color-bg-input);
-}
-
-/* 该图层开着数字轴：磁贴描一圈主题色，跟圆环/轴的归属对上 */
-.effect-tile--on {
-  box-shadow: 0 0 0 2rpx var(--tile-color, var(--bt-color-accent));
-}
-
-.effect-tile__icon {
-  position: relative;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  flex: 0 0 auto;
-  width: 48rpx;
-  height: 48rpx;
-  border-radius: 12rpx;
-  /* 图标画框随方块缩小：--ico-size 驱动 .bt-ico--e-* 的所有尺寸 */
-  --ico-size: 30rpx;
-  background: var(--bt-color-accent-soft);
-  color: var(--tile-color, var(--bt-color-accent));
-}
-
-.effect-tile__name {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  color: var(--bt-color-label);
-  font-size: 26rpx;
-  line-height: 36rpx;
-  font-weight: 600;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.effect-tile__caret {
-  flex: 0 0 auto;
-  color: var(--bt-color-label-tertiary);
-  font-size: 18rpx;
-  line-height: 1;
-}
-
-/* 图层删除：44rpx 热区 + 负边距抵掉多余高度。
-   空槽时用宽度收缩 + 淡出收起（负边距一起收，否则卡头右侧会留个真空）。 */
-.layer-row__del {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  flex: 0 0 auto;
-  width: 44rpx;
-  height: 44rpx;
-  margin: -4rpx -6rpx -4rpx 0;
-  border-radius: 50%;
-  color: var(--bt-color-danger);
-  font-size: 22rpx;
-  line-height: 1;
-  transition: width var(--bt-dur-slow) var(--bt-ease-in-out),
-    margin var(--bt-dur-slow) var(--bt-ease-in-out),
-    opacity var(--bt-dur) var(--bt-ease-out);
-}
-
-/* 空槽：删除按钮塌成零宽（负边距一并归零，否则卡头右侧留白） */
-.layer-row__del--gone {
-  width: 0;
-  margin: 0;
-  opacity: 0;
-  pointer-events: none;
-}
-
-/* 空槽添加：整行虚线区内居中 */
-.layer-row__empty {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 8rpx;
-  height: 88rpx;
-}
-
-.layer-row__plus {
-  color: var(--bt-color-accent);
-  font-size: 32rpx;
-  line-height: 1;
-}
-
-.layer-row__add-text {
-  color: var(--bt-color-accent);
-  font-size: 24rpx;
-  line-height: 34rpx;
-}
-
-/* 渐变色带：多色灯效在卡片上直接展示配色 */
-.layer-row__gradient {
-  height: 12rpx;
-  margin-top: 16rpx;
-  border-radius: 999rpx;
-}
-
-/* ===== 参数区：细边环（数值，环下百分比同一行）/ 选项卡（枚举） ===== */
-.ring-row {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: flex-start;
-  gap: 4rpx 0;
-  margin-top: 16rpx;
-}
-
-/* 每格 1/4 宽：圆环居中、说明文字在环下同一行（名称 + 百分比） */
-.ring-item {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  width: 25%;
-  padding: 4rpx 4rpx 0;
-  box-sizing: border-box;
-}
-
-/* 细边进度环：conic-gradient 底层画进度，内层挖空成环（2rpx 细边）。
-   环的百分比由内联 background 注入（fld.ring）。
-   注意：conic-gradient 不能插值，环长本身是阶跃的——所以"跟手"靠刻度轴，
-   环只做按压/高亮的过渡。 */
-.ring-item__ring {
-  position: relative;
-  width: 64rpx;
-  height: 64rpx;
-  border-radius: 50%;
-  /* conic 渐变由 WXML 内联覆盖；这里给个兜底灰环 */
-  background: var(--bt-color-gray-5);
-  transition: transform var(--bt-dur) var(--bt-ease-out),
-    box-shadow var(--bt-dur) var(--bt-ease-out);
-}
-
-/* 挖空：中心留白，形成 2rpx 细边环；洞里居中放该参数的图标 */
-.ring-item__hole {
-  position: absolute;
-  top: 2rpx;
-  left: 2rpx;
-  right: 2rpx;
-  bottom: 2rpx;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  border-radius: 50%;
-  background: var(--bt-color-bg-sunken);
-  color: var(--bt-color-label-secondary);
-  transition: color var(--bt-dur) var(--bt-ease-out);
-}
-
-/* 展开数字轴的圆环：只描边高亮 + 图标转品牌色。
-   内圈不染底色——进度弧配半透明圆盘会被读成"扇形"。 */
-.ring-item__ring--on {
-  box-shadow: 0 0 0 2rpx var(--bt-color-accent-soft-2);
-}
-
-.ring-item__ring--on .ring-item__hole {
-  color: var(--bt-color-accent);
-}
-
-/* 环下说明：名称 + 数值同一行（数值已是百分比），一行读完，不占两行高度 */
-.ring-item__caption {
-  margin-top: 8rpx;
-  color: var(--bt-color-label-tertiary);
-  font-size: 20rpx;
-  line-height: 26rpx;
-  white-space: nowrap;
-}
-
-/* ===== 枚举参数：整行「名称 + 一排选项卡」（点一下即换档，不占圆环） ===== */
-.option-row {
-  display: flex;
-  align-items: center;
-  gap: 16rpx;
-  margin-top: 14rpx;
-}
-
-.option-row__label {
-  flex: 0 0 auto;
-  width: 72rpx;
-  color: var(--bt-color-label-tertiary);
-  font-size: 22rpx;
-  line-height: 52rpx;
-}
-
-.option-tabs {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  padding: 4rpx;
-  border-radius: var(--bt-radius-pill);
-  background: var(--bt-color-bg-input);
-  box-sizing: border-box;
-}
-
-.option-tabs__item {
-  flex: 1;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  min-width: 0;
-  height: 52rpx;
-  padding: 0 8rpx;
-  border-radius: var(--bt-radius-pill);
-  color: var(--bt-color-label-secondary);
-  font-size: 24rpx;
-  line-height: 52rpx;
-  font-weight: 500;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  transition: background-color var(--bt-dur) var(--bt-ease-out), color var(--bt-dur) var(--bt-ease-out), box-shadow var(--bt-dur) var(--bt-ease-out);
-}
-
-.option-tabs__item--on {
-  background: var(--bt-color-bg-elevated);
-  color: var(--bt-color-accent);
-  font-weight: 600;
-  box-shadow: 0 1rpx 4rpx rgba(17, 24, 39, 0.08);
-}
-
-/* ===== 参数图标（环内，28rpx 画框，全用 currentColor 细线） ===== */
-.ring-item__hole .bt-ico {
-  position: relative;
-  flex-shrink: 0;
-  width: 28rpx;
-  height: 28rpx;
-}
-
-/* 亮度：太阳（实心圆 + 八向短线） */
-.bt-ico--p-sun::before {
-  content: '';
-  position: absolute;
-  top: 7rpx;
-  left: 7rpx;
-  width: 14rpx;
-  height: 14rpx;
-  border-radius: 50%;
-  background: currentColor;
-}
-
-.bt-ico--p-sun::after {
-  content: '';
-  position: absolute;
-  top: 13rpx;
-  left: 1rpx;
-  width: 6rpx;
-  height: 2rpx;
-  border-radius: 1rpx;
-  background: currentColor;
-  box-shadow: 20rpx 0 0 currentColor;
-}
-
-/* 速度：向右箭头 + 两道速度线 */
-.bt-ico--p-speed::before {
-  content: '';
-  position: absolute;
-  top: 12rpx;
-  left: 4rpx;
-  width: 20rpx;
-  height: 2rpx;
-  border-radius: 1rpx;
-  background: currentColor;
-  box-shadow: 0 -6rpx 0 -0rpx currentColor, 0 6rpx 0 -0rpx currentColor;
-}
-
-.bt-ico--p-speed::after {
-  content: '';
-  position: absolute;
-  top: 9rpx;
-  left: 16rpx;
-  width: 8rpx;
-  height: 8rpx;
-  border-top: 2rpx solid currentColor;
-  border-right: 2rpx solid currentColor;
-  transform: rotate(45deg);
-  box-sizing: border-box;
-}
-
-/* 方向：水平线 + 左右两个箭头尖（两条 45° 细边旋转拼成） */
-.bt-ico--p-arrow::before {
-  content: '';
-  position: absolute;
-  top: 13rpx;
-  left: 2rpx;
-  width: 24rpx;
-  height: 2rpx;
-  border-radius: 1rpx;
-  background: currentColor;
-}
-
-.bt-ico--p-arrow::after {
-  content: '';
-  position: absolute;
-  top: 9rpx;
-  left: 2rpx;
-  width: 8rpx;
-  height: 8rpx;
-  border-top: 2rpx solid currentColor;
-  border-right: 2rpx solid currentColor;
-  transform: rotate(-135deg);
-  box-sizing: border-box;
-  /* 右端箭头尖：与左端同形、镜像到另一端 */
-  box-shadow: none;
-  border-radius: 1rpx;
-  margin-left: 16rpx;
-}
-
-/* 周期：时钟（圆环 + 指针） */
-.bt-ico--p-clock::before {
-  content: '';
-  position: absolute;
-  inset: 3rpx;
-  border: 2rpx solid currentColor;
-  border-radius: 50%;
-  box-sizing: border-box;
-}
-
-.bt-ico--p-clock::after {
-  content: '';
-  position: absolute;
-  top: 8rpx;
-  left: 13rpx;
-  width: 2rpx;
-  height: 12rpx;
-  background: currentColor;
-  border-radius: 1rpx;
-  transform-origin: 50% 100%;
-  transform: rotate(40deg);
-}
-
-/* 波形：正弦折线 */
-.bt-ico--p-wave::before {
-  content: '';
-  position: absolute;
-  top: 13rpx;
-  left: 2rpx;
-  width: 10rpx;
-  height: 2rpx;
-  border-radius: 1rpx;
-  background: currentColor;
-  transform: rotate(-30deg);
-}
-
-.bt-ico--p-wave::after {
-  content: '';
-  position: absolute;
-  top: 13rpx;
-  left: 16rpx;
-  width: 10rpx;
-  height: 2rpx;
-  border-radius: 1rpx;
-  background: currentColor;
-  transform: rotate(30deg);
-}
-
-/* 亮：灯泡（圆 + 底座线） */
-.bt-ico--p-lamp-on::before {
-  content: '';
-  position: absolute;
-  top: 3rpx;
-  left: 8rpx;
-  width: 12rpx;
-  height: 12rpx;
-  border: 2rpx solid currentColor;
-  border-radius: 50%;
-  box-sizing: border-box;
-}
-
-.bt-ico--p-lamp-on::after {
-  content: '';
-  position: absolute;
-  top: 20rpx;
-  left: 9rpx;
-  width: 10rpx;
-  height: 2rpx;
-  border-radius: 1rpx;
-  background: currentColor;
-  box-shadow: 0 4rpx 0 currentColor;
-}
-
-/* 灭：细环（空心的灯） */
-.bt-ico--p-lamp-off::before {
-  content: '';
-  position: absolute;
-  top: 3rpx;
-  left: 8rpx;
-  width: 12rpx;
-  height: 12rpx;
-  border: 2rpx solid currentColor;
-  border-radius: 50%;
-  box-sizing: border-box;
-  opacity: 0.55;
-}
-
-.bt-ico--p-lamp-off::after {
-  content: '';
-  position: absolute;
-  top: 20rpx;
-  left: 9rpx;
-  width: 10rpx;
-  height: 2rpx;
-  border-radius: 1rpx;
-  background: currentColor;
-  opacity: 0.55;
-}
-
-/* 灯珠数：三点排（数量感） */
-.bt-ico--p-dots::before {
-  content: '';
-  position: absolute;
-  top: 12rpx;
-  left: 6rpx;
-  width: 4rpx;
-  height: 4rpx;
-  border-radius: 50%;
-  background: currentColor;
-  box-shadow: 6rpx 0 0 currentColor, 12rpx 0 0 currentColor;
-}
-
-/* 间隔：两段中间断开 */
-.bt-ico--p-gap::before {
-  content: '';
-  position: absolute;
-  top: 13rpx;
-  left: 2rpx;
-  width: 8rpx;
-  height: 2rpx;
-  border-radius: 1rpx;
-  background: currentColor;
-  box-shadow: 16rpx 0 0 currentColor;
-}
-
-/* 扩散：由内向外两圈 */
-.bt-ico--p-spread::before {
-  content: '';
-  position: absolute;
-  top: 10rpx;
-  left: 10rpx;
-  width: 8rpx;
-  height: 8rpx;
-  border-radius: 50%;
-  background: currentColor;
-}
-
-.bt-ico--p-spread::after {
-  content: '';
-  position: absolute;
-  inset: 3rpx;
-  border: 2rpx solid currentColor;
-  border-radius: 50%;
-  box-sizing: border-box;
-  opacity: 0.6;
-}
-
-/* 尾长：渐细的拖尾 */
-.bt-ico--p-tail::before {
-  content: '';
-  position: absolute;
-  top: 12rpx;
-  left: 2rpx;
-  width: 18rpx;
-  height: 4rpx;
-  border-radius: 2rpx;
-  background: currentColor;
-}
-
-.bt-ico--p-tail::after {
-  content: '';
-  position: absolute;
-  top: 13rpx;
-  left: 22rpx;
-  width: 4rpx;
-  height: 2rpx;
-  border-radius: 1rpx;
-  background: currentColor;
-  opacity: 0.5;
-}
-
-/* 衰减：阶梯下落 */
-.bt-ico--p-decay::before {
-  content: '';
-  position: absolute;
-  top: 6rpx;
-  left: 3rpx;
-  width: 6rpx;
-  height: 6rpx;
-  border-radius: 2rpx;
-  background: currentColor;
-  box-shadow: 8rpx 6rpx 0 currentColor, 16rpx 12rpx 0 currentColor;
-}
-
-/* 模式：拨动开关 */
-.bt-ico--p-toggle::before {
-  content: '';
-  position: absolute;
-  top: 10rpx;
-  left: 2rpx;
-  width: 24rpx;
-  height: 10rpx;
-  border: 2rpx solid currentColor;
-  border-radius: 6rpx;
-  box-sizing: border-box;
-}
-
-.bt-ico--p-toggle::after {
-  content: '';
-  position: absolute;
-  top: 13rpx;
-  left: 16rpx;
-  width: 4rpx;
-  height: 4rpx;
-  border-radius: 50%;
-  background: currentColor;
-}
-
-/* 节奏：高低柱（三根柱顶/底都落在 28rpx 画框内） */
-.bt-ico--p-rhythm::before {
-  content: '';
-  position: absolute;
-  top: 14rpx;
-  left: 4rpx;
-  width: 4rpx;
-  height: 8rpx;
-  border-radius: 1rpx;
-  background: currentColor;
-  box-shadow: 8rpx -6rpx 0 currentColor, 16rpx 2rpx 0 currentColor;
-}
-
-/* 步长：等距刻度 */
-.bt-ico--p-step::before {
-  content: '';
-  position: absolute;
-  top: 12rpx;
-  left: 2rpx;
-  width: 2rpx;
-  height: 6rpx;
-  border-radius: 1rpx;
-  background: currentColor;
-  box-shadow: 8rpx -4rpx 0 currentColor, 16rpx 0 0 currentColor;
-}
-
-/* 兜底：小圆点（schema 里新增/未知参数） */
-.bt-ico--p-dot::before {
-  content: '';
-  position: absolute;
-  top: 12rpx;
-  left: 12rpx;
-  width: 4rpx;
-  height: 4rpx;
-  border-radius: 50%;
-  background: currentColor;
-}
-
-/* rgb 参数：实心色盘圆点（无进度语义），点开颜色弹层。
-   颜色跟着色轮变 → 底色过渡，拖色轮时预览是"渐变"不是逐帧硬切。 */
-.ring-item__dot {
-  width: 64rpx;
-  height: 64rpx;
-  border-radius: 50%;
-  box-shadow: inset 0 0 0 2rpx rgba(17, 24, 39, 0.08);
-  transition: transform var(--bt-dur) var(--bt-ease-out),
-    background-color var(--bt-dur-fast) var(--bt-ease-out);
-}
-
-/* 数字轴（点数值圆环展开，横向拖动） =====
-   极简一行：一条细线（手柄在上面滑）+ 当前值。
-   名称与百分比在圆环下面那行，这里不重复；不铺刻度数字、不画进度填充——
-   它只是"改这个数"的入口，不是第二块图表。
-
-   展开/收起用 grid-template-rows 0fr ↔ 1fr：容器高度跟着内容自然长出来，
-   0fr 时内容被 .gauge-slot__inner 的 overflow:hidden 收干净。
-   （已校验：该写法在 iOS/Android 微信内核均支持插值；不支持时会退化成直接显示，
-   即"少了动效但功能正常"——比用 max-height 猜高度可靠。） */
-.gauge-slot {
-  display: grid;
-  grid-template-rows: 0fr;
-  margin-top: 0;
-  transition: grid-template-rows var(--bt-dur) var(--bt-ease-in-out),
-    margin-top var(--bt-dur) var(--bt-ease-in-out);
-}
-
-/* 展开态：0fr → 1fr，容器高度跟着内容自然长出来 */
-.gauge-slot--open {
-  grid-template-rows: 1fr;
-  margin-top: 10rpx;
-}
-
-/* 过渡期间内容不能溢出，否则收起时会先"露头"再消失 */
-.gauge-slot__inner {
-  min-height: 0;
-  overflow: hidden;
-}
-
-/* 一行两段：轴（吃掉剩余宽度）+ 当前值（定宽右对齐） */
-.gauge {
-  display: flex;
-  align-items: center;
-  gap: 16rpx;
-  padding: 10rpx 8rpx 6rpx;
-  border-top: 2rpx solid var(--bt-color-separator);
-}
-
-/* 展开：淡入 + 轻微下推；收起：反向淡出（时长与 GAUGE_ANIM_MS 对齐） */
-.gauge--in {
-  animation: gauge-in var(--bt-dur) var(--bt-ease-out) both;
-}
-
-.gauge--out {
-  animation: gauge-out var(--bt-dur) var(--bt-ease-in-out) both;
-}
-
-@keyframes gauge-in {
-  from {
-    opacity: 0;
-    transform: translateY(-6rpx);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0);
-  }
-}
-
-@keyframes gauge-out {
-  from {
-    opacity: 1;
-    transform: translateY(0);
-  }
-  to {
-    opacity: 0;
-    transform: translateY(-6rpx);
-  }
-}
-
-/* 当前值：与环下百分比同源，拖动时同步刷新（时长轴是秒，参数轴是百分比） */
-.gauge__value {
-  flex: 0 0 auto;
-  width: 96rpx;
-  color: var(--bt-color-label);
-  font-size: 24rpx;
-  line-height: 32rpx;
-  font-weight: 700;
-  text-align: right;
-}
-
-/* 轨道：只有一条细线（触摸区高 48rpx，手指好按），手柄沿线滑动 */
-.gauge__track {
-  position: relative;
-  flex: 1;
-  min-width: 0;
-  height: 48rpx;
-}
-
-.gauge__track::before {
-  content: '';
-  position: absolute;
-  top: 23rpx;
-  left: 8rpx;
-  right: 8rpx;
-  height: 2rpx;
-  border-radius: 2rpx;
-  background: var(--bt-color-gray-4);
-}
-
-/* 手柄：一枚落在轴上的小圆头（拖它改值）。
-   left 由内联 ratio 驱动 → 过渡让"点圆环后手柄先滑到值"成为一个小动画，
-   而不是瞬移；拖动中 ratio 连续变化，过渡几乎不可见（0.02s 级）。 */
-.gauge__handle {
-  position: absolute;
-  top: 16rpx;
-  width: 16rpx;
-  height: 16rpx;
-  margin-left: -8rpx;
-  border-radius: 50%;
-  border: 2rpx solid var(--bt-color-accent);
-  background: var(--bt-color-bg-elevated);
-  box-sizing: border-box;
-  box-shadow: var(--bt-shadow-card);
-  transition: left var(--bt-dur-fast) var(--bt-ease-out),
-    transform var(--bt-dur-fast) var(--bt-ease-out);
-}
-
-/* 两格都空时的提示 */
-.layer-empty-hint {
-  display: block;
-  margin-top: 12rpx;
-  color: var(--bt-color-label-tertiary);
-  font-size: 22rpx;
-  line-height: 30rpx;
-  text-align: center;
-}
+/* 竖向时间轴 / 图层行 / 参数环 / 枚举选项卡 / 参数图标：
+   在 styles/timeline.wxss，文件头已 @import。 */
 
 /* ===== 灯组配置弹窗（点灯组行的「配置」打开） ===== */
 .group-config-mask {
@@ -1329,6 +642,105 @@
   align-items: center;
   justify-content: space-between;
   margin-bottom: 8rpx;
+}
+
+/* ===== 弹窗里的灯组方块（切换 / 新增 / 删除都在这一排） =====
+   圆角方块而不是横条：弹窗宽度有限，方块能在同一行放下 5 个组 + 添加钮，
+   一眼看到"总共几组、当前是哪一组"。方块里只放序号与灯珠颗数——
+   长名称放不下，名称归下方输入框。 */
+.group-tiles {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16rpx;
+  margin: 8rpx 0 16rpx;
+}
+
+/* 方块本体：圆角方块，纵向居中放组号 + 灯珠起始 + 颗数三行。
+   flex:1 让它跟引脚页那排一样等分撑满——5 个方块 + 添加块正好铺满一行。 */
+.group-tile {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  flex: 1;
+  gap: 2rpx;
+  min-width: 0;
+  height: 108rpx;
+  border-radius: var(--bt-radius-inner);
+  background: var(--bt-color-bg-sunken);
+  box-sizing: border-box;
+  transition: background-color var(--bt-dur) var(--bt-ease-out),
+    box-shadow var(--bt-dur) var(--bt-ease-out),
+    opacity var(--bt-dur) var(--bt-ease-out);
+}
+
+/* 当前编辑的灯组：tint 底 + 品牌色描边 */
+.group-tile--on {
+  background: var(--bt-color-accent-soft);
+  box-shadow: inset 0 0 0 2rpx var(--bt-color-accent);
+}
+
+.group-tile__no {
+  color: var(--bt-color-label);
+  font-size: 28rpx;
+  line-height: 34rpx;
+  font-weight: 600;
+}
+
+.group-tile--on .group-tile__no {
+  color: var(--bt-color-accent);
+}
+
+/* 灯珠范围：删掉中间一组后，光看组号分不清对应哪段灯带，所以必须露出来 */
+.group-tile__leds {
+  color: var(--bt-color-label-secondary);
+  font-size: 18rpx;
+  line-height: 24rpx;
+}
+
+.group-tile--on .group-tile__leds {
+  color: var(--bt-color-accent);
+}
+
+/* 灯珠颗数：覆盖了几颗（未配 = 0 颗） */
+.group-tile__count {
+  color: var(--bt-color-label-tertiary);
+  font-size: 18rpx;
+  line-height: 24rpx;
+}
+
+/* 删除钮：挂在方块右上角外侧一点，不占方块内部空间。
+   只有当前组显示——删的永远是"正在配的这组"，误删风险最低。 */
+.group-tile__del {
+  position: absolute;
+  top: -10rpx;
+  right: -10rpx;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 36rpx;
+  height: 36rpx;
+  border-radius: 50%;
+  background: var(--bt-color-danger);
+  color: #ffffff;
+  font-size: 18rpx;
+  line-height: 1;
+  box-shadow: var(--bt-shadow-card);
+}
+
+/* 新增：虚线圆角方块 + 中间加号（与阶段「＋」同一语汇，但这里是方块） */
+.group-tile--add {
+  border: 2rpx dashed var(--bt-color-accent-soft-2);
+  background: transparent;
+  color: var(--bt-color-accent);
+}
+
+.group-tile__plus {
+  color: var(--bt-color-accent);
+  font-size: 40rpx;
+  line-height: 1;
+  font-weight: 300;
 }
 
 .group-config-title {
@@ -1566,16 +978,25 @@
   line-height: 1;
 }
 
-/* 磁贴网格：默认 4 列（灯效 8 种 = 4×2） */
+/* 磁贴网格：4 列（灯效 8 种 = 4×2） */
 .pick-grid {
   display: grid;
   grid-template-columns: repeat(4, 1fr);
   gap: 16rpx;
 }
 
-/* 灯组只有 5 个：单行 5 列，名称不被挤成两行 */
-.pick-grid--groups {
-  grid-template-columns: repeat(5, 1fr);
+/* 灯效面板底部的预设行：存（tint）与用（secondary）并排等分 */
+.pick-panel__preset {
+  display: flex;
+  gap: 16rpx;
+  margin-top: 20rpx;
+}
+
+.pick-panel__preset-btn {
+  flex: 1;
+  height: 80rpx;
+  line-height: 80rpx;
+  font-size: 26rpx;
 }
 
 /* 磁贴被选中时：底色 + 描边过渡，别一帧变框 */
@@ -1635,17 +1056,6 @@
 .pick-card--on .pick-card__name {
   color: var(--bt-color-accent);
   font-weight: 600;
-}
-
-/* 灯组卡副标题：灯珠区间 */
-.pick-card__sub {
-  overflow: hidden;
-  max-width: 100%;
-  color: var(--bt-color-label-tertiary);
-  font-size: 18rpx;
-  line-height: 26rpx;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 /* ===== 灯效图标（纯 CSS，在 --ico-size 方框内作图，图标随容器缩放） =====

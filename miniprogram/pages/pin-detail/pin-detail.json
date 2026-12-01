@@ -1,6 +1,8 @@
 {
+  "navigationStyle": "custom",
   "navigationBarTitleText": "引脚配置",
   "usingComponents": {
-    "sim-banner": "../../components/sim-banner/sim-banner"
+    "sim-banner": "../../components/sim-banner/sim-banner",
+    "preset-sheet": "../../components/preset-sheet/preset-sheet"
   }
 }

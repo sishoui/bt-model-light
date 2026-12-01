@@ -304,14 +304,215 @@ function decodeConfigBlob(bytes) {
   return config
 }
 
+// ---- 预设：按 scope 导出 / 套用（ADR-0038） ---------------------------------
+//
+// 预设载荷统一是 **JSON 片段**（不是 wire blob）：整机预设也要能在服务端当不透明
+// 文本存、在小程序侧比对版本，低四级本来就没有 wire 格式。
+//
+// 五级的形状：
+//   device: { pins:[{ pin, power, groups }], brightness }   ← 唯一带引脚号与亮度的
+//   pin:    { power, groups }                               ← 不带引脚号/名称/图片
+//   group:  { name, steps }                                 ← 不带灯珠区间（ADR-0038 §3）
+//   step:   { duration, transition, loopMode, layers }       ← 不带阶段名
+//   effect: { effect, params }                              ← 不带槽位
+//
+// 校验复用 validateConfig：把片段拼进一个探针配置再走同一条规则，
+// 不另写一套（两份规则必然漂移）。
+
+const PRESET_SCOPES = ['device', 'pin', 'group', 'step', 'effect']
+
+function cloneJson(v) {
+  return v === undefined ? undefined : JSON.parse(JSON.stringify(v))
+}
+
+// 灯组区间钳制到目标引脚灯珠数（ADR-0038 §6：钳制而不是拒绝）。
+// 255/255 是"空组"哨兵，原样保留；其余把 [start,end] 收到 [0, ledCount-1]。
+function clampLedRange(group, ledCount) {
+  const out = Object.assign({}, group)
+  if (!out || out.ledStart === 0xff || out.ledEnd === 0xff) return out
+  const max = Math.max(1, Math.min(LIMITS.ledRangeMax + 1, Math.floor(Number(ledCount)) || LIMITS.ledRangeMax + 1))
+  const s = Math.max(0, Math.min(max - 1, Math.floor(Number(out.ledStart)) || 0))
+  const e = Math.max(s, Math.min(max - 1, Math.floor(Number(out.ledEnd)) || 0))
+  out.ledStart = s
+  out.ledEnd = e
+  return out
+}
+
+// 钳制是否改了区间（预览提示用）：返回被改动的描述数组。
+function describeClamped(groups, ledCount) {
+  const out = []
+  for (const g of groups || []) {
+    if (!g || g.ledStart === 0xff || g.ledEnd === 0xff) continue
+    const c = clampLedRange(g, ledCount)
+    if (c.ledStart !== g.ledStart || c.ledEnd !== g.ledEnd) {
+      out.push(`${g.name || '灯组'} ${g.ledStart}-${g.ledEnd} → ${c.ledStart}-${c.ledEnd}`)
+    }
+  }
+  return out
+}
+
+// 从配置的某一级裁出预设载荷。source 是 Storage 模型（不是页面 VM）。
+//   scope='device': source = 整份 config，opts.brightness
+//   scope='pin':    source = 引脚条目
+//   scope='group':  source = 灯组
+//   scope='step':   source = 阶段
+//   scope='effect': source = 图层（{effect, params}）
+function extractPreset(scope, source, opts) {
+  const src = source || {}
+  switch (scope) {
+    case 'device': {
+      const pins = []
+      for (const p of Array.isArray(src.pins) ? src.pins : []) {
+        if (!p) continue
+        const groups = Array.isArray(p.groups) ? p.groups : []
+        // 无灯组且未被显式关掉的引脚不携带任何信息，不落进预设。
+        if (!groups.length && p.power !== false) continue
+        pins.push({ pin: p.pin, power: p.power !== false, groups: cloneJson(groups) })
+      }
+      pins.sort((a, b) => a.pin - b.pin)
+      const b = opts && opts.brightness
+      return { pins, brightness: b === undefined ? undefined : clampInt(b, 0, 255) }
+    }
+    case 'pin':
+      return { power: src.power !== false, groups: cloneJson(Array.isArray(src.groups) ? src.groups : []) }
+    case 'group':
+      return { name: src.name || '', steps: cloneJson(Array.isArray(src.steps) ? src.steps : []) }
+    case 'step':
+      return {
+        duration: src.duration,
+        transition: src.transition,
+        loopMode: src.loopMode,
+        layers: cloneJson(Array.isArray(src.layers) ? src.layers : []),
+      }
+    case 'effect':
+      return { effect: src.effect, params: cloneJson(src.params || {}) }
+    default:
+      throw configError(ERR.INVALID_PARAMETER, '未知预设级别')
+  }
+}
+
+// 把预设载荷套到目标上。target 的语义按 scope 不同（见各分支注释）；
+// 返回套用后的对象，调用方负责写回 Storage 与刷新页面。
+//   device: target = 整份 config；opts.ledCountOf(pin) 提供每引脚灯珠数。
+//           整机是**整体覆盖**：目标原有引脚全部让位给预设内容。
+//   pin:    target = 目标引脚条目或 null；opts.ledCount。
+//   group:  target = 目标灯组；保留目标组的名称与灯珠区间。
+//   step:   target 未使用；返回可直接 splice 进 steps 的阶段（name 由调用方补）。
+//   effect: target 未使用；opts.slot 决定落在哪一格。
+function applyPreset(scope, target, payload, opts) {
+  const p = payload || {}
+  const o = opts || {}
+  switch (scope) {
+    case 'device': {
+      const ledCountOf = typeof o.ledCountOf === 'function' ? o.ledCountOf : () => LIMITS.ledRangeMax + 1
+      const pins = []
+      for (const entry of Array.isArray(p.pins) ? p.pins : []) {
+        if (!entry || !Number.isInteger(entry.pin)) continue
+        const groups = (Array.isArray(entry.groups) ? entry.groups : []).map((g) =>
+          clampLedRange(g, ledCountOf(entry.pin))
+        )
+        pins.push({
+          pin: entry.pin,
+          configured: groups.length > 0,
+          power: entry.power !== false,
+          groups,
+        })
+      }
+      pins.sort((a, b) => a.pin - b.pin)
+      const out = { config: { version: CONFIG_VERSION, pins } }
+      if (p.brightness !== undefined) out.brightness = clampInt(p.brightness, 0, 255)
+      return out
+    }
+    case 'pin': {
+      const base = target ? cloneJson(target) : { pin: o.pin }
+      const groups = (Array.isArray(p.groups) ? p.groups : []).map((g) => clampLedRange(g, o.ledCount))
+      return Object.assign(base, {
+        configured: groups.length > 0,
+        power: p.power !== false,
+        groups,
+      })
+    }
+    case 'group': {
+      const base = target ? cloneJson(target) : {}
+      return {
+        // 名称与区间是目标组的（ADR-0038 §5），只换阶段。
+        name: base.name || '',
+        ledStart: base.ledStart,
+        ledEnd: base.ledEnd,
+        steps: cloneJson(Array.isArray(p.steps) ? p.steps : []),
+      }
+    }
+    case 'step':
+      return {
+        name: o.name || '',
+        duration: p.duration,
+        transition: p.transition,
+        loopMode: p.loopMode,
+        layers: cloneJson(Array.isArray(p.layers) ? p.layers : []),
+      }
+    case 'effect':
+      return { slot: o.slot === 1 ? 1 : 0, effect: p.effect, params: cloneJson(p.params || {}) }
+    default:
+      throw configError(ERR.INVALID_PARAMETER, '未知预设级别')
+  }
+}
+
+// 预设载荷校验：返回 null 表示合法，否则 { code, message }。
+// 复用 validateConfig（拼探针配置），所以规则与落盘/下发完全一致。
+function validatePresetPayload(scope, payload) {
+  const p = payload || {}
+  const probe = (pins) => validateConfig({ version: CONFIG_VERSION, pins })
+  const group = (steps) => [{ pin: 0, groups: [{ name: '', ledStart: 0, ledEnd: 0, steps }] }]
+  const step = (s) => group([{ name: '', duration: s.duration, transition: s.transition, loopMode: s.loopMode, layers: s.layers }])
+
+  switch (scope) {
+    case 'device': {
+      if (!Array.isArray(p.pins)) return { code: ERR.INVALID_PARAMETER, message: '整机预设缺少引脚列表' }
+      if (p.brightness !== undefined && !(p.brightness >= 0 && p.brightness <= 255)) {
+        return { code: ERR.INVALID_PARAMETER, message: '亮度需在 0~255' }
+      }
+      const pins = p.pins.map((e) => ({
+        pin: e && e.pin,
+        power: e && e.power !== false,
+        groups: (e && Array.isArray(e.groups) ? e.groups : []).map((g) => Object.assign({}, g, { name: g.name || '' })),
+      }))
+      return probe(pins)
+    }
+    case 'pin': {
+      if (!Array.isArray(p.groups)) return { code: ERR.INVALID_PARAMETER, message: '引脚预设缺少灯组列表' }
+      return probe([{ pin: 0, power: p.power !== false, groups: p.groups }])
+    }
+    case 'group': {
+      if (!Array.isArray(p.steps)) return { code: ERR.INVALID_PARAMETER, message: '灯组预设缺少阶段列表' }
+      return probe(group(p.steps))
+    }
+    case 'step': {
+      if (p.duration === undefined) return { code: ERR.INVALID_PARAMETER, message: '阶段预设缺少时长' }
+      return probe(step(p))
+    }
+    case 'effect': {
+      if (!p.effect) return { code: ERR.INVALID_PARAMETER, message: '灯效预设缺少灯效' }
+      return probe(step({ duration: 1, transition: 0, loopMode: 0, layers: [{ slot: 0, effect: p.effect, params: p.params || {} }] }))
+    }
+    default:
+      return { code: ERR.INVALID_PARAMETER, message: '未知预设级别' }
+  }
+}
+
 module.exports = {
   CONFIG_VERSION,
   CONFIG_MAGIC_LE,
   CONFIG_BLOB_OVERHEAD,
+  PRESET_SCOPES,
   effectName,
   clampInt,
   validateConfig,
   encodeConfigBlob,
   decodeConfigBlob,
   BLACK_LAYER,
+  clampLedRange,
+  describeClamped,
+  extractPreset,
+  applyPreset,
+  validatePresetPayload,
 }

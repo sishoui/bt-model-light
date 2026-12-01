@@ -3,7 +3,8 @@
     "pages/home/home",
     "pages/device-list/device-list",
     "pages/pin-detail/pin-detail",
-    "pages/profile/profile"
+    "pages/profile/profile",
+    "pages/preset-gallery/preset-gallery"
   ],
   "window": {
     "backgroundTextStyle": "light",

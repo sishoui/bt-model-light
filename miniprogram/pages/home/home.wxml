@@ -2,7 +2,11 @@
      结构：整幅设备图（不套卡片，图铺满屏幕宽度；名称 / 状态 / 整机开关 / 亮度都压在图上）
      → 引脚 2 列网格。左上设备名 → 设备列表页；长按舞台 → 编辑设备名/占位图。 -->
 <view class="page page--dock">
-  <sim-banner wx:if="{{simMode}}" />
+  <!-- 模拟提示条：沉浸式导航下它是页面第一个节点，得自己避让胶囊按钮——
+       整条胶囊占满一行，所以提示条挂在它下沿之下（bannerTop），不能与它同高。 -->
+  <view wx:if="{{simMode}}" class="sim-banner-safe" style="padding-top: {{bannerTop}}px;">
+    <sim-banner />
+  </view>
 
   <!-- ===== 舞台：整幅设备图 + 压在图上的信息层与底部控制浮层 ===== -->
   <view
@@ -13,24 +17,28 @@
     <!-- 渐变压暗：上保名称、下保控制浮层的可读性（无图空态不渲染） -->
     <view wx:if="{{img}}" class="hero__scrim"></view>
 
-    <!-- 顶部：设备名 / 切换 → 设备列表页；右侧连接状态 + 固件版本 -->
-    <view class="hero__head">
-      <view class="hero__title" catchtap="onTapDeviceName">
+    <!-- 顶部两行：第一行 设备名 + 连接状态，与右上角胶囊按钮**同一行**
+         （名称区右侧按胶囊宽度让位，headTop / headRight 由 onLoad 量好内联）；
+         第二行「切换 ›」+ 固件版本，这一行已在胶囊下方，可以吃满到 32rpx 边距。 -->
+    <view class="hero__head" style="top: {{headTop}}px;">
+      <view class="hero__title" style="padding-right: {{headRight}}px;" catchtap="onTapDeviceName">
         <text class="hero__name">{{deviceName || '未连接设备'}}</text>
-        <text class="hero__action">切换 ›</text>
-      </view>
-      <view class="hero__meta">
         <view class="hero__chip {{connected ? 'hero__chip--on' : ''}}">
           <view class="hero__chip-dot"></view>
           <text>{{connected ? '已连接' : '未连接'}}</text>
         </view>
+      </view>
+      <view class="hero__sub">
+        <text class="hero__action" catchtap="onTapDeviceName">切换 ›</text>
         <!-- 固件版本（ADR-0034）：连接时固件主动上报；未连接显示上次已知值 -->
         <text wx:if="{{firmwareVersion}}" class="hero__fw">v{{firmwareVersion}}</text>
       </view>
     </view>
 
-    <!-- 无图空态：灯泡占位（有图时由图片撑满，不渲染） -->
-    <view wx:if="{{!img}}" class="hero__placeholder">
+    <!-- 无图空态：灯泡占位（有图时由图片撑满，不渲染）。
+         沉浸式下舞台从屏幕顶起算，占位区从顶部信息层（名称 + 切换/状态两行）下沿
+         开始居中，否则灯泡会与设备名挤在同一水平带。 -->
+    <view wx:if="{{!img}}" class="hero__placeholder" style="top: {{headTop}}px;">
       <view class="hero__placeholder-bulb"><view class="bt-ico bt-ico--bulb"></view></view>
       <text class="hero__placeholder-text">长按此处添加设备图</text>
     </view>
@@ -93,7 +101,13 @@
        设备关机（整机开关 off，ADR-0032）→ 整列置灰且不可操作。
        卡片就是一块图：名称/灯组数压在图上，不占额外高度。 -->
   <block wx:if="{{pins.length}}">
-    <view class="bt-section-title">引脚</view>
+    <!-- 「引脚」标题行右侧是整机预设入口：整机级是五级里唯一没有"所在内容块"的一级
+         （其余四级各贴在引脚/灯组/阶段/灯效旁边），而只挂在舞台长按里不可发现。
+         位置语义与引脚页顶部「预设」钮一致：都是"这个设备/引脚"的操作。 -->
+    <view class="bt-section-title home-section">
+      <text class="home-section__label">引脚</text>
+      <view class="home-section__preset bt-pressable" bindtap="onOpenDevicePresetMenu">预设</view>
+    </view>
     <view class="pin-grid">
       <view
         wx:for="{{pins}}"
@@ -113,11 +127,13 @@
           <view
             wx:if="{{item.configured}}"
             class="pin-card__switch"
-            data-pin="{{item.pin}}"
             catchtap="noop"
             catchlongpress="noop"
           >
+            <!-- data-pin 必须绑在 switch 自己身上：bindchange 的 currentTarget 是它，
+                 绑在外层 view 上时 dataset 取不到（开关点了没反应）。 -->
             <switch
+              data-pin="{{item.pin}}"
               checked="{{item.power}}"
               disabled="{{!power}}"
               color="#0088FF"
@@ -185,3 +201,18 @@
     </view>
   </view>
 </view>
+
+<!-- 整机预设面板（ADR-0038）：入口在舞台长按菜单里。
+     与引脚页共用同一个组件；scope=device 时载荷是 8 个引脚 + 整机亮度。
+     draft 让面板顶部画出当前配置的实时预览（存之前先看对不对）。 -->
+<preset-sheet
+  visible="{{presetOpen}}"
+  mode="{{presetMode}}"
+  scope="device"
+  title="{{presetTitle}}"
+  hint="{{presetHint}}"
+  draft="{{presetDraft}}"
+  bindsave="onPresetSave"
+  bindapply="onPresetApply"
+  bindclose="onClosePreset"
+/>

@@ -1,0 +1,132 @@
+<!-- 预设面板（ADR-0038）：底部 sheet，两种模式。
+     存 = 顶部一张「当前配置」卡片；应用 = 每行一条预设的**卡片**。
+     卡片内是多级折叠菜单：引脚 → 灯组 → 阶段 → 图层，每一级都能单独开合。
+
+     遮罩**不能**挂 catchtouchmove：它会拦下冒泡，让面板正文里的 scroll-view
+     也收不到滑动（表现为"展开后滑不动"）。改为只在上方空白区拦，
+     面板自身交给 scroll-view 处理。 -->
+<view wx:if="{{visible}}" class="preset-mask" bindtap="onClose">
+  <!-- 面板以上的空白：拦掉滑动，避免拖遮罩时把背后页面滚走 -->
+  <view class="preset-mask__blank" catchtouchmove="noop"></view>
+
+  <view class="preset-sheet" catchtap="noop">
+    <view class="preset-sheet__grab"></view>
+    <view class="preset-sheet__head">
+      <text class="preset-sheet__title">{{title}}</text>
+      <view class="preset-sheet__close bt-pressable" bindtap="onClose">✕</view>
+    </view>
+
+    <!-- 正文单独滚动：面板高度封顶（88vh），展开多级树时在正文里滚，
+         标题与关闭钮始终留在上方——否则整块顶出视口就关不掉了。 -->
+    <scroll-view class="preset-sheet__body" scroll-y>
+
+    <!-- ===== 存为预设 ===== -->
+    <block wx:if="{{mode === 'save'}}">
+      <text wx:if="{{hint}}" class="preset-sheet__hint">{{hint}}</text>
+
+      <!-- 当前配置：一张卡片，点卡头展开多级折叠内容。默认收起（起名是主任务）。 -->
+      <view class="pcard">
+        <view class="pcard__head bt-pressable" bindtap="onToggleSave">
+          <view class="pcard__title-wrap">
+            <text class="pcard__title">当前配置</text>
+            <text class="pcard__meta">{{saveSummary || '无配置'}}</text>
+          </view>
+          <view class="pcard__caret {{saveOpen ? 'pcard__caret--open' : ''}}"></view>
+        </view>
+        <view class="pcard__body {{saveOpen ? 'pcard__body--open' : ''}}">
+          <view class="pcard__body-inner">
+            <block wx:if="{{saveReady}}">
+              <view class="pcard__tree">
+                <view
+                  wx:for="{{saveRows}}"
+                  wx:key="id"
+                  class="ptree__row ptree__row--{{item.level}} {{item.muted ? 'ptree__row--muted' : ''}} {{item.foldable ? 'ptree__row--foldable' : ''}}"
+                  data-id="{{item.id}}"
+                  data-branch="save"
+                  bindtap="onToggleBranch"
+                >
+                  <view wx:if="{{item.foldable}}" class="ptree__caret {{item.open ? 'ptree__caret--open' : ''}}"></view>
+                  <view wx:else class="ptree__dot"></view>
+                  <text class="ptree__text">{{item.text}}</text>
+                </view>
+              </view>
+            </block>
+          </view>
+        </view>
+      </view>
+
+      <view class="preset-field">
+        <text class="preset-field__label">名称</text>
+        <input
+          class="preset-field__input"
+          value="{{name}}"
+          maxlength="32"
+          placeholder="例如：客厅暖光"
+          placeholder-class="preset-field__placeholder"
+          bindinput="onNameInput"
+        />
+      </view>
+      <view class="preset-field">
+        <text class="preset-field__label">描述（选填）</text>
+        <input
+          class="preset-field__input"
+          value="{{description}}"
+          maxlength="100"
+          placeholder="一句话说明这套灯效"
+          placeholder-class="preset-field__placeholder"
+          bindinput="onDescInput"
+        />
+      </view>
+      <button class="bt-btn bt-btn--primary preset-sheet__ok" bindtap="onSave">存为本机预设</button>
+      <text class="preset-sheet__foot">存在本机，可在「我的 → 我的预设」里发布到广场</text>
+    </block>
+
+    <!-- ===== 应用预设 ===== -->
+    <block wx:else>
+      <text wx:if="{{hint}}" class="preset-sheet__hint">{{hint}}</text>
+      <view wx:if="{{!presets.length}}" class="preset-empty">
+        <text class="preset-empty__title">还没有这个级别的预设</text>
+        <text class="preset-empty__hint">在当前页面点「存为预设」试试</text>
+      </view>
+      <block wx:else>
+        <view wx:for="{{presets}}" wx:key="id" class="pcard">
+          <view class="pcard__head bt-pressable" data-id="{{item.id}}" bindtap="onToggleItem">
+            <view class="pcard__title-wrap">
+              <text class="pcard__title">{{item.name}}</text>
+              <text class="pcard__meta">{{item.summary}}</text>
+            </view>
+            <view class="pcard__caret {{expandedId === item.id ? 'pcard__caret--open' : ''}}"></view>
+          </view>
+          <view class="pcard__body {{expandedId === item.id ? 'pcard__body--open' : ''}}">
+            <view class="pcard__body-inner">
+              <block wx:if="{{item.rows}}">
+                <text wx:if="{{item.description}}" class="pcard__desc">{{item.description}}</text>
+                <view class="pcard__tree">
+                  <view
+                    wx:for="{{item.rows}}"
+                    wx:key="id"
+                    wx:for-item="row"
+                    class="ptree__row ptree__row--{{row.level}} {{row.muted ? 'ptree__row--muted' : ''}} {{row.foldable ? 'ptree__row--foldable' : ''}}"
+                    data-id="{{row.id}}"
+                    data-preset="{{item.id}}"
+                    data-branch="item"
+                    bindtap="onToggleBranch"
+                  >
+                    <view wx:if="{{row.foldable}}" class="ptree__caret {{row.open ? 'ptree__caret--open' : ''}}"></view>
+                    <view wx:else class="ptree__dot"></view>
+                    <text class="ptree__text">{{row.text}}</text>
+                  </view>
+                </view>
+                <view class="pcard__actions">
+                  <text class="pcard__del" data-id="{{item.id}}" catchtap="onDeleteItem">删除</text>
+                  <text class="pcard__apply" data-id="{{item.id}}" catchtap="onConfirmApply">应用这条</text>
+                </view>
+              </block>
+            </view>
+          </view>
+        </view>
+      </block>
+    </block>
+    </scroll-view>
+  </view>
+</view>

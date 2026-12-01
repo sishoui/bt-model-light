@@ -1,0 +1,166 @@
+/* 预设广场（ADR-0038）。工具页范式（design.md §6.2）：单列卡片，无舞台柔光。
+   颜色一律走语义 token。
+
+   **页面背景是灰的**（page 默认 --bt-color-bg），卡片是白的——层次靠色阶而不是边框。
+   卡片与多级折叠树的样式来自 styles/preset-list.wxss（与预设面板共享），
+   本文件只补"广场页外壳"（Tab / 筛选 / 搜索 / 空态）与卡片横向留白。 */
+
+@import "../../styles/preset-list.wxss";
+
+.page {
+  padding-bottom: 40rpx;
+}
+
+/* 共享的卡片没有横向留白（面板里由 sheet padding 提供），页面里要自己加。 */
+.gallery-card {
+  margin-left: 32rpx;
+  margin-right: 32rpx;
+}
+
+/* ---- Tab ---- */
+
+.gallery-tabs {
+  margin: 24rpx 32rpx 16rpx;
+}
+
+/* ---- 筛选 ---- */
+
+.gallery-filters {
+  display: flex;
+  align-items: center;
+  gap: 16rpx;
+  padding: 0 32rpx 12rpx;
+}
+
+.gallery-scopes {
+  flex: 1;
+  min-width: 0;
+  white-space: nowrap;
+}
+
+.gallery-scopes__inner {
+  display: inline-flex;
+  gap: 12rpx;
+}
+
+.gallery-chip {
+  flex: 0 0 auto;
+  height: 56rpx;
+  padding: 0 24rpx;
+  border-radius: var(--bt-radius-pill);
+  background: var(--bt-color-bg-input);
+  color: var(--bt-color-label-secondary);
+  font-size: 24rpx;
+  line-height: 56rpx;
+}
+
+.gallery-chip--on {
+  background: var(--bt-color-accent);
+  color: #fff;
+  box-shadow: var(--bt-shadow-accent);
+}
+
+.gallery-sorts {
+  display: flex;
+  gap: 8rpx;
+  flex: 0 0 auto;
+}
+
+.gallery-sort {
+  height: 56rpx;
+  padding: 0 20rpx;
+  border-radius: var(--bt-radius-pill);
+  background: var(--bt-color-bg-input);
+  color: var(--bt-color-label-secondary);
+  font-size: 24rpx;
+  line-height: 56rpx;
+}
+
+.gallery-sort--on {
+  background: var(--bt-color-accent-soft-2);
+  color: var(--bt-color-accent);
+  font-weight: 600;
+}
+
+/* ---- 搜索 ---- */
+
+.gallery-search {
+  display: flex;
+  align-items: center;
+  gap: 12rpx;
+  margin: 0 32rpx 20rpx;
+  padding: 0 8rpx 0 24rpx;
+  height: 88rpx;
+  box-sizing: border-box;
+  border-radius: var(--bt-radius-inner);
+  background: var(--bt-color-bg-input);
+}
+
+.gallery-search__input {
+  flex: 1;
+  min-width: 0;
+  font-size: 28rpx;
+  color: var(--bt-color-label);
+}
+
+.gallery-search__placeholder {
+  color: var(--bt-color-label-quaternary);
+}
+
+.gallery-search__go {
+  flex: 0 0 auto;
+  height: 72rpx;
+  padding: 0 24rpx;
+  border-radius: var(--bt-radius-inner);
+  background: var(--bt-color-accent-soft);
+  color: var(--bt-color-accent);
+  font-size: 26rpx;
+  line-height: 72rpx;
+  font-weight: 600;
+}
+
+/* ---- 分页 / 空态 ---- */
+
+.gallery-more,
+.gallery-end {
+  display: block;
+  text-align: center;
+  padding: 24rpx 0 8rpx;
+  font-size: 24rpx;
+  line-height: 34rpx;
+  color: var(--bt-color-label-tertiary);
+}
+
+.gallery-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 80rpx 48rpx;
+  text-align: center;
+}
+
+.gallery-empty__icon {
+  width: 112rpx;
+  height: 112rpx;
+  border-radius: 50%;
+  background: var(--bt-color-bg-input);
+  color: var(--bt-color-label-tertiary);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin-bottom: 20rpx;
+}
+
+.gallery-empty__title {
+  font-size: 30rpx;
+  line-height: 40rpx;
+  font-weight: 600;
+  color: var(--bt-color-label);
+}
+
+.gallery-empty__hint {
+  margin-top: 8rpx;
+  font-size: 24rpx;
+  line-height: 36rpx;
+  color: var(--bt-color-label-tertiary);
+}

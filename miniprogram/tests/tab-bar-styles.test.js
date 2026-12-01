@@ -60,7 +60,8 @@ describe('悬浮 Dock 材质', () => {
   })
 
   test('根节点挂 .bt-tokens，让 page 外的组件也能收到变量', () => {
-    expect(wxml).toMatch(/class="dock-wrap bt-tokens"/)
+    // 根节点还带一个显隐修饰符（弹层打开时收起 Dock），所以只要求前缀匹配。
+    expect(wxml).toMatch(/class="dock-wrap bt-tokens\b/)
     // 共享 token 必须同时挂在 page 与 .bt-tokens 上，否则 Dock 拿不到
     const tokens = read(TOKENS)
     expect(tokens).toMatch(/page,\s*\.bt-tokens\s*\{/)
@@ -99,6 +100,21 @@ describe('悬浮 Dock 材质', () => {
 
   test('组件开了 addGlobalClass（全局工具类需要）', () => {
     expect(read(JS)).toMatch(/addGlobalClass:\s*true/)
+  })
+
+  test('弹层打开时 Dock 能被收起（页面遮罩盖不住 page 外的节点）', () => {
+    // 自定义 tabBar 渲染在 page 之外，页面里的 fixed 遮罩 z-index 再高也盖不住它。
+    // 预设面板升起时 Dock 仍浮在底部 → 看起来像"预设按钮和底部 tab 重合"。
+    // 唯一办法是让组件自己收起：页面经 getTabBar().setData({ hidden }) 控制。
+    expect(read(JS)).toMatch(/hidden:\s*false/)
+    expect(wxml).toMatch(/dock-wrap--hidden/)
+    const hidden = ruleBody(css, '.dock-wrap--hidden')
+    expect(hidden).toBeTruthy()
+    expect(prop(hidden, 'opacity')).toBe('0')
+    // 藏起来就不能再接收点击（否则底部那块区域会吃掉弹层上的操作）。
+    expect(prop(hidden, 'pointer-events')).toBe('none')
+    // 收起要过渡，不能硬闪。
+    expect(prop(hidden, 'transition')).toMatch(/var\(--bt-dur/)
   })
 
   test('FAB 已移除，且不留残余选择器/事件', () => {

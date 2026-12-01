@@ -43,6 +43,33 @@ function litCount(page) {
   return page.data.ledCells.filter((c) => c.state === 'selected').length
 }
 
+// 阶段拖拽：长按左轴时长圆点 2s 激活 → 纵向拖到目标行 → 松手重排。
+// 行距是页面里的常量（STEP_ROW_PITCH_RPX=150rpx，按 375px 屏 = 75px），
+// 所以测试里直接按这个 px 值造位移，与被测代码同一口径。
+// 长按计时是 2000ms，调用方需先开 fake timers。
+const DRAG_ROW_H = 75
+// selectAll('.tl-card') 的桩：只用于钉住被拖卡的起始位置，与行距无关。
+function stubDragCards(n) {
+  wx.__cellRectsBySel = {
+    '.tl-card': Array.from({ length: n }, (_, i) => ({
+      left: 100,
+      top: i * DRAG_ROW_H * 3,
+      width: 300,
+      height: DRAG_ROW_H * 3 - 20,
+    })),
+  }
+}
+
+function dragTo(page, from, to) {
+  const n = page.data.groups[page.data.activeGroup].steps.length
+  stubDragCards(n)
+  page.onStepTouchStart({ currentTarget: { dataset: { si: from } }, touches: [{ clientX: 30, clientY: from * DRAG_ROW_H + DRAG_ROW_H / 2 }] })
+  jest.advanceTimersByTime(2000) // 长按满 2s → 进入拖动态
+  page.onStepTouchMove({ touches: [{ clientX: 30, clientY: to * DRAG_ROW_H + DRAG_ROW_H / 2 }] })
+  page.onStepTouchEnd({ type: 'touchend' })
+  wx.__cellRectsBySel = null
+}
+
 describe('pin-detail 页（#27）', () => {
   let wx
   let app
@@ -96,8 +123,8 @@ describe('pin-detail 页（#27）', () => {
     const page = load(0)
     expect(page.data.pinName).toBe('客厅灯带')
     expect(page.data.power).toBe(true)
-    // 已存 1 个灯组：原样保留为第 1 个，其余补默认灯组，共 5 个。
-    expect(page.data.groups).toHaveLength(5)
+    // 已存几个灯组就加载几个：这里只有 1 个，不再补齐到上限的 5 个。
+    expect(page.data.groups).toHaveLength(1)
     const g = page.data.groups[0]
     expect(g.name).toBe('流水')
     expect(g.ledStart).toBe(2)
@@ -111,33 +138,28 @@ describe('pin-detail 页（#27）', () => {
     expect(layer.effect).toBe(EFF.SOLID)
     expect(fieldOf(layer, 'color').value).toEqual([1, 2, 3])
     expect(fieldOf(layer, 'brightness').value).toBe(200)
-    // 补齐的默认灯组：灯组 2..5 为默认空态（255 哨兵）。
-    expect(page.data.groups[1].name).toBe('灯组 2')
-    expect(page.data.groups[4].name).toBe('灯组 5')
-    expect(page.data.groups[1].ledStart).toBe(0xff)
-    expect(page.data.groups[1].ledEnd).toBe(0xff)
     expect(page.data.syncState).toBe('idle')
   })
 
-  test('无配置：默认 5 灯组 / 1 步骤 / 背景槽常亮 + 动效槽空', () => {
+  test('无配置：默认 1 个灯组 / 1 步骤 / 背景槽常亮 + 动效槽空', () => {
     const page = load(0)
     expect(page.data.pinName).toBe('引脚 1')
-    expect(page.data.groups).toHaveLength(5)
-    for (let i = 0; i < 5; i++) {
-      expect(page.data.groups[i].name).toBe(`灯组 ${i + 1}`)
-      expect(page.data.groups[i].steps).toHaveLength(1)
-      // 固定两格：背景槽默认常亮，动效槽留空。
-      const layers = page.data.groups[i].steps[0].layers
-      expect(layers).toHaveLength(2)
-      expect(layers[0].empty).toBe(false)
-      expect(layers[0].effect).toBe(EFF.SOLID)
-      expect(layers[0].role).toBe('背景')
-      expect(layers[1].empty).toBe(true)
-      expect(layers[1].role).toBe('动效')
-      // 默认空态：255 哨兵（未选灯珠）。
-      expect(page.data.groups[i].ledStart).toBe(0xff)
-      expect(page.data.groups[i].ledEnd).toBe(0xff)
-    }
+    // 灯组默认只建 1 个，其余由配置弹窗里的「＋」按需添加。
+    expect(page.data.groups).toHaveLength(1)
+    expect(page.data.groupsPerPinMax).toBe(5)
+    expect(page.data.groups[0].name).toBe('灯组 1')
+    expect(page.data.groups[0].steps).toHaveLength(1)
+    // 固定两格：背景槽默认常亮，动效槽留空。
+    const layers = page.data.groups[0].steps[0].layers
+    expect(layers).toHaveLength(2)
+    expect(layers[0].empty).toBe(false)
+    expect(layers[0].effect).toBe(EFF.SOLID)
+    expect(layers[0].role).toBe('背景')
+    expect(layers[1].empty).toBe(true)
+    expect(layers[1].role).toBe('动效')
+    // 默认空态：255 哨兵（未选灯珠）。
+    expect(page.data.groups[0].ledStart).toBe(0xff)
+    expect(page.data.groups[0].ledEnd).toBe(0xff)
     expect(page.data.activeGroup).toBe(0)
     expect(litCount(page)).toBe(0) // 默认全空
     // 首次配置的引脚灯带开关默认开（ADR-0028：只有显式关才不下发灯组）。
@@ -202,7 +224,7 @@ describe('pin-detail 页（#27）', () => {
     expect(client.sendCmd).not.toHaveBeenCalled()
   })
 
-  test('灯组磁贴面板：onPickGroup 切换 activeGroup 并重建灯珠网格', () => {
+  test('灯组卡片：onPickGroup 切换 activeGroup 并重建灯珠网格', () => {
     saveDeviceConfig(dev.id, {
       version: 1,
       pins: [
@@ -235,29 +257,87 @@ describe('pin-detail 页（#27）', () => {
     expect(page.data.activeGroup).toBe(1)
   })
 
-  // 灯组选择：与灯效面板同款底部磁贴面板（不再用原生 picker 滚轮）。
-  test('灯组药丸：点开磁贴面板、选中后收起并切组，点同一组不重复切', () => {
+  // 灯组平铺：每个灯组一张满宽横条常驻页面，点条直接切组（不再有药丸 + 底部磁贴面板）。
+  test('灯组卡片：点卡直接切组，点同一组是空操作，无面板开关态', () => {
     const page = load(0)
-    expect(page.data.groupPickerOpen).toBe(false)
-    page.onOpenGroupPicker()
-    expect(page.data.groupPickerOpen).toBe(true)
-    // 面板列出全部 5 个灯组（名称 + 灯珠区间由 groups 直接驱动）。
+    expect(page.data.groupPickerOpen).toBeUndefined() // 面板开关态已随药丸一起移除
+    expect(page.data.groups).toHaveLength(1)
+    // 加一组后再切：activeGroup 跟上，没有中间面板态。
+    page.onAddGroup()
+    expect(page.data.groups).toHaveLength(2)
+    page.onPickGroup({ currentTarget: { dataset: { group: 0 } } })
+    expect(page.data.activeGroup).toBe(0)
+    // 再点当前组：不动配置、不触发同步。
+    const state = page.data.syncState
+    page.onPickGroup({ currentTarget: { dataset: { group: 0 } } })
+    expect(page.data.activeGroup).toBe(0)
+    expect(page.data.syncState).toBe(state)
+  })
+
+  test('新增灯组：追加到末尾并切过去，上限 5 个，名字不撞已有的', () => {
+    const page = load(0)
+    expect(page.data.groups).toHaveLength(1)
+    page.onAddGroup()
+    expect(page.data.groups).toHaveLength(2)
+    expect(page.data.groups[1].name).toBe('灯组 2')
+    // 新组直接成为当前组——加完就能接着配灯珠范围。
+    expect(page.data.activeGroup).toBe(1)
+    expect(page.data.groups[1].steps).toHaveLength(1)
+    // 加满 5 个后再加：拒绝并给提示。
+    page.onAddGroup()
+    page.onAddGroup()
+    page.onAddGroup()
     expect(page.data.groups).toHaveLength(5)
-    // 选中第 2 组：面板收起 + activeGroup 跟上。
-    page.onPickGroup({ currentTarget: { dataset: { group: 1 } } })
-    expect(page.data.groupPickerOpen).toBe(false)
-    expect(page.data.activeGroup).toBe(1)
-    // 再选当前组：面板收起但配置不动、不触发同步。
-    page.onOpenGroupPicker()
-    page.onPickGroup({ currentTarget: { dataset: { group: 1 } } })
-    expect(page.data.groupPickerOpen).toBe(false)
-    expect(page.data.activeGroup).toBe(1)
-    expect(page.data.syncState).toBe('idle')
-    // 关闭按钮只收面板，不切组。
-    page.onOpenGroupPicker()
-    page.onCloseGroupPicker()
-    expect(page.data.groupPickerOpen).toBe(false)
-    expect(page.data.activeGroup).toBe(1)
+    page.onAddGroup()
+    expect(page.data.groups).toHaveLength(5)
+    expect(wx.showToast).toHaveBeenCalled()
+    // 删掉中间一组再加：名字取回空缺的序号，不同名。
+    page.onDeleteGroup({ currentTarget: { dataset: { group: 1 } } })
+    expect(page.data.groups).toHaveLength(4)
+    page.onAddGroup()
+    const names = page.data.groups.map((g) => g.name)
+    expect(new Set(names).size).toBe(names.length)
+    expect(names).toContain('灯组 2')
+  })
+
+  test('删除灯组：至少留一个，删当前组后下标不越界', () => {
+    const page = load(0)
+    // 只剩 1 组：拒绝删除。
+    page.onDeleteGroup({ currentTarget: { dataset: { group: 0 } } })
+    expect(page.data.groups).toHaveLength(1)
+    expect(wx.showToast).toHaveBeenCalled()
+
+    page.onAddGroup() // 2 组，activeGroup = 1
+    page.onGroupNameInput({ currentTarget: { dataset: { index: 0 } }, detail: { value: 'A' } })
+    page.onGroupNameInput({ currentTarget: { dataset: { index: 1 } }, detail: { value: 'B' } })
+    // 删当前组（下标 1）：剩下 1 组，activeGroup 收敛到 0。
+    page.onDeleteGroup({ currentTarget: { dataset: { group: 1 } } })
+    expect(page.data.groups.map((g) => g.name)).toEqual(['A'])
+    expect(page.data.activeGroup).toBe(0)
+    // 删的是当前组前面的组：当前组跟着前移，仍指向同一组。
+    page.onAddGroup() // [A, 灯组 2]，active = 1
+    page.onAddGroup() // [A, 灯组 2, 灯组 3]，active = 2
+    page.onGroupNameInput({ currentTarget: { dataset: { index: 2 } }, detail: { value: 'C' } })
+    page.onDeleteGroup({ currentTarget: { dataset: { group: 0 } } })
+    // 「A」被删后空出序号 1，但 nextGroupName 已经用过 灯组 2 / 灯组 3，
+    // 这里只断言"剩下的组与当前组仍指同一组"。
+    expect(page.data.groups).toHaveLength(2)
+    expect(page.data.groups[page.data.activeGroup].name).toBe('C')
+  })
+
+  test('增删灯组后：灯珠网格与落盘跟着重建', () => {
+    const page = load(0)
+    page.onAddGroup()
+    // 新组是空态（255 哨兵）→ 网格全空。
+    expect(litCount(page)).toBe(0)
+    expect(page.data.ledCells).toHaveLength(page.data.ledCount)
+    // 落盘：2 个灯组都写进 Storage。
+    const saved = getDeviceConfig(dev.id)
+    expect(saved.pins.find((p) => p.pin === 0).groups).toHaveLength(2)
+    // 删一组后落盘同步减少。
+    page.onDeleteGroup({ currentTarget: { dataset: { group: 1 } } })
+    const after = getDeviceConfig(dev.id)
+    expect(after.pins.find((p) => p.pin === 0).groups).toHaveLength(1)
   })
 
   test('重命名灯组：输入即改 name 并落盘（修改即推送）', () => {
@@ -268,9 +348,11 @@ describe('pin-detail 页（#27）', () => {
     expect(saved.pins.find((p) => p.pin === 0).groups[0].name).toBe('彩虹带')
   })
 
-  test('「配置」按钮：打开当前组配置弹窗，关闭后复位', () => {
+  test('「配置」按钮：打开灯组配置弹窗，关闭后复位', () => {
     const page = load(0)
     expect(page.data.groupConfigOpen).toBe(false)
+    page.onAddGroup()
+    page.onAddGroup()
     page.onPickGroup({ currentTarget: { dataset: { group: 2 } } })
     page.onOpenGroupConfig()
     expect(page.data.groupConfigOpen).toBe(true)
@@ -845,20 +927,24 @@ describe('pin-detail 页（#27）', () => {
     expect(page.data.gauge).toBeNull()
   })
 
-  test('切换灯组/移动/删除阶段时收起刻度轴（避免定位到已不存在的量）', () => {
+  test('切换灯组/拖拽排序/删除阶段时收起刻度轴（避免定位到已不存在的量）', () => {
+    jest.useFakeTimers({ doNotFake: ['setImmediate'] })
     const page = load(0)
     page.onAddStep()
     page.onToggleGauge({ currentTarget: { dataset: { si: 1, kind: 'duration' } } })
-    page.onMoveStep({ currentTarget: { dataset: { si: 1, dir: -1 } } })
+    dragTo(page, 1, 0)
     expect(page.data.gauge).toBeNull()
 
     page.onToggleGauge({ currentTarget: { dataset: { si: 0, kind: 'duration' } } })
     page.onDeleteStep({ currentTarget: { dataset: { si: 1 } } })
     expect(page.data.gauge).toBeNull()
 
+    page.onAddGroup() // 切组需要第二组存在（新增后当前组就是它）
+    page.onPickGroup({ currentTarget: { dataset: { group: 0 } } }) // 回到第一组再开轴
     page.onToggleGauge({ currentTarget: { dataset: { si: 0, kind: 'duration' } } })
     page.onPickGroup({ currentTarget: { dataset: { group: 1 } } })
     expect(page.data.gauge).toBeNull()
+    jest.useRealTimers()
   })
 
   test('新增阶段追加到末尾并标记进入动画；删除按卡头下标删对应段', () => {
@@ -873,7 +959,8 @@ describe('pin-detail 页（#27）', () => {
     expect(page.data.groups[0].steps[0].name).toBe('阶段二') // 列表顺序即播放顺序
   })
 
-  test('↑↓ 调整阶段先后：越界不动，交换后起始时刻与连序重算', () => {
+  test('长按 2s 拖拽排序：落到目标行后重排，起始时刻与总时长重算', () => {
+    jest.useFakeTimers({ doNotFake: ['setImmediate'] })
     const page = load(0)
     page.onAddStep()
     page.onAddStep()
@@ -883,18 +970,160 @@ describe('pin-detail 页（#27）', () => {
     setDuration(page, 0, 3)
     setDuration(page, 1, 4)
 
-    // 首段上移 / 末段下移：越界忽略。
-    page.onMoveStep({ currentTarget: { dataset: { si: 0, dir: -1 } } })
-    page.onMoveStep({ currentTarget: { dataset: { si: 2, dir: 1 } } })
-    expect(page.data.groups[0].steps.map((st) => st.name)).toEqual(['甲', '乙', '丙'])
-
-    // 末段上移一位：丙插到乙前面。
-    page.onMoveStep({ currentTarget: { dataset: { si: 2, dir: -1 } } })
-    expect(page.data.groups[0].steps.map((st) => st.name)).toEqual(['甲', '丙', '乙'])
-    // 起始时刻按新顺序累加：甲 0s，丙 3s，乙 3+5=8s。
-    expect(page.data.stepAxis.map((a) => a.startAt)).toEqual([0, 3, 8])
-    // 3 + 5 + 4 = 12s。
+    // 末段（丙）拖到第一行：插到最前面。
+    dragTo(page, 2, 0)
+    expect(page.data.groups[0].steps.map((st) => st.name)).toEqual(['丙', '甲', '乙'])
+    // 起始时刻按新顺序累加：丙 0s，甲 5s，乙 5+3=8s。
+    expect(page.data.stepAxis.map((a) => a.startAt)).toEqual([0, 5, 8])
+    // 3 + 5 + 4 = 12s（总时长与顺序无关）。
     expect(page.data.stepsTotal).toBe(12)
+    // 拖完落下拖动态：滚动锁释放、无残留位移。
+    expect(page.data.dragStep).toBe(-1)
+    expect(page.data.pageScrollLocked).toBe(false)
+    jest.useRealTimers()
+  })
+
+  test('长按 2s 拖拽排序：落回原位不落盘、不改顺序', () => {
+    jest.useFakeTimers({ doNotFake: ['setImmediate'] })
+    const page = load(0)
+    page.onAddStep()
+    page.onStageNameInput({ currentTarget: { dataset: { si: 1 } }, detail: { value: '乙' } })
+    const before = getDeviceConfig(dev.id)
+    // 拖起又原地松手（等价于长按后没移动）。
+    dragTo(page, 1, 1)
+    expect(page.data.groups[0].steps.map((st) => st.name)).toEqual(['阶段一', '乙'])
+    expect(page.data.dragStep).toBe(-1)
+    // 顺序没变 → 不触发同步。
+    expect(JSON.stringify(getDeviceConfig(dev.id))).toBe(JSON.stringify(before))
+    jest.useRealTimers()
+  })
+
+  test('拖动态：其余卡片按落点让位（一行），被拖卡钉在按下位置跟手', () => {
+    jest.useFakeTimers({ doNotFake: ['setImmediate'] })
+    const page = load(0)
+    page.onAddStep()
+    page.onAddStep()
+    const H = DRAG_ROW_H
+    stubDragCards(3)
+    // 按住首段满 2s：进入拖动态，其余卡正文收起、它转 fixed 钉在原地。
+    page.onStepTouchStart({ currentTarget: { dataset: { si: 0 } }, touches: [{ clientX: 100, clientY: H / 2 }] })
+    jest.advanceTimersByTime(2000)
+    expect(page.data.dragStep).toBe(0)
+    expect(page.data.pageScrollLocked).toBe(true) // 拖动态锁页面滚动
+    // fixed 定位来自己量到的矩形：top/left/width 都是 px，按下那一刻零跳变。
+    expect(page.data.dragCardStyle).toBe('top: 0px; left: 100px; width: 300px;')
+    // 往下拖过第二行中心：落点变成 1，第二行那卡向上让一行（行距 H）。
+    page.onStepTouchMove({ touches: [{ clientX: 100, clientY: H / 2 + H }] })
+    expect(page.data.stepHover).toBe(1)
+    expect(page.data.stepShift).toEqual([0, -H, 0])
+    // 继续拖到列表外：跟手位移原样跟随（不钳，否则卡片会一格一格跳），
+    // 但落点被钳在末行，划到再远也只算最后一行。
+    page.onStepTouchMove({ touches: [{ clientX: 100, clientY: H * 10 }] })
+    expect(page.data.stepDragY).toBe(H * 10 - H / 2)
+    expect(page.data.stepHover).toBe(2)
+    // 被拖的是第 0 张：它跨过的 1、2 两行都要往上让一行。
+    expect(page.data.stepShift).toEqual([0, -H, -H])
+    page.onStepTouchEnd({ type: 'touchend' })
+    expect(page.data.groups[0].steps.map((st) => st.name)).toEqual(['阶段二', '阶段三', '阶段一'])
+    // 松手：定位清空、滚动锁释放（卡片回文档流、正文一起展开）。
+    expect(page.data.dragCardStyle).toBe('')
+    expect(page.data.pageScrollLocked).toBe(false)
+    wx.__cellRectsBySel = null
+    jest.useRealTimers()
+  })
+
+  test('拖动态：收回原位时其余卡让位归零，不残留位移', () => {
+    jest.useFakeTimers({ doNotFake: ['setImmediate'] })
+    const page = load(0)
+    page.onAddStep()
+    page.onAddStep()
+    const H = DRAG_ROW_H
+    stubDragCards(3)
+    page.onStepTouchStart({ currentTarget: { dataset: { si: 2 } }, touches: [{ clientX: 100, clientY: 2 * H + H / 2 }] })
+    jest.advanceTimersByTime(2000)
+    // 先上移到第 0 行，再拖回原处。
+    page.onStepTouchMove({ touches: [{ clientX: 100, clientY: H / 2 }] })
+    expect(page.data.stepShift).toEqual([H, H, 0])
+    page.onStepTouchMove({ touches: [{ clientX: 100, clientY: 2 * H + H / 2 }] })
+    expect(page.data.stepHover).toBe(2)
+    expect(page.data.stepShift).toEqual([0, 0, 0])
+    page.onStepTouchEnd({ type: 'touchend' })
+    expect(page.data.groups[0].steps.map((st) => st.name)).toEqual(['阶段一', '阶段二', '阶段三'])
+    wx.__cellRectsBySel = null
+    jest.useRealTimers()
+  })
+
+  test('拖动态：按住不动直接松手不回退也不误重排（收起后行高变矮，落点不能按绝对位置算）', () => {
+    jest.useFakeTimers({ doNotFake: ['setImmediate'] })
+    const page = load(0)
+    page.onAddStep()
+    page.onAddStep()
+    const H = DRAG_ROW_H
+    stubDragCards(3)
+    // 按在第三行（展开态位置很靠下）。收起后整列上移，若按绝对位置比会算出落点 0。
+    page.onStepTouchStart({ currentTarget: { dataset: { si: 2 } }, touches: [{ clientX: 100, clientY: 2 * H + H / 2 }] })
+    jest.advanceTimersByTime(2000)
+    expect(page.data.dragStep).toBe(2)
+    expect(page.data.stepHover).toBe(2) // 一开始就在原行
+    // 手指一动不动地松手：顺序不变。
+    page.onStepTouchEnd({ type: 'touchend' })
+    expect(page.data.groups[0].steps.map((st) => st.name)).toEqual(['阶段一', '阶段二', '阶段三'])
+    wx.__cellRectsBySel = null
+    jest.useRealTimers()
+  })
+
+  test('拖动态：不到 2s 或按下即滑动都不进入拖动态（手势还给页面滚动）', () => {
+    jest.useFakeTimers({ doNotFake: ['setImmediate'] })
+    const page = load(0)
+    page.onAddStep()
+    const before = page.data.groups[0].steps.map((st) => st.name)
+    // 按住 1.9s 就松手：只是长按，不改顺序。
+    page.onStepTouchStart({ currentTarget: { dataset: { si: 0 } }, touches: [{ clientX: 100, clientY: 100 }] })
+    jest.advanceTimersByTime(1900)
+    page.onStepTouchEnd({ type: 'touchend' })
+    expect(page.data.dragStep).toBe(-1)
+    // 按下后立刻滑动（起手就是滚动）：计时取消，滑到再远也不排序。
+    page.onStepTouchStart({ currentTarget: { dataset: { si: 0 } }, touches: [{ clientX: 100, clientY: 100 }] })
+    page.onStepTouchMove({ touches: [{ clientX: 100, clientY: 160 }] })
+    jest.advanceTimersByTime(2000)
+    expect(page.data.dragStep).toBe(-1)
+    expect(page.data.groups[0].steps.map((st) => st.name)).toEqual(before)
+    jest.useRealTimers()
+  })
+
+  test('拖拽手柄是左轴时长圆点，不是卡片：卡内控件不启动长按计时', () => {
+    jest.useFakeTimers({ doNotFake: ['setImmediate'] })
+    const page = load(0)
+    // 卡片上的圆点/磁贴/输入框不起拖拽：手势只绑在 .tl-axis__dot 上。
+    // 页面级验证卡内按下不启动计时（模板里卡片没有任何 touch 绑定）。
+    expect(page.data.dragStep).toBe(-1)
+    page.onStepTouchStart({ currentTarget: { dataset: { si: 0 } }, touches: [{ clientX: 100, clientY: 100 }] })
+    jest.advanceTimersByTime(2000)
+    // 只要事件来自轴点就会进拖动态；来自卡内控件的那条路径在模板层就不存在，
+    // 所以这里同时守住"轴点能进"这一半。
+    expect(page.data.dragStep).toBe(0)
+    page.onStepTouchEnd({ type: 'touchend' })
+    jest.useRealTimers()
+  })
+
+  test('跟手时不重算让位数组（只有落点变化才重算）', () => {
+    jest.useFakeTimers({ doNotFake: ['setImmediate'] })
+    const page = load(0)
+    page.onAddStep()
+    page.onAddStep()
+    const H = DRAG_ROW_H
+    stubDragCards(3)
+    page.onStepTouchStart({ currentTarget: { dataset: { si: 0 } }, touches: [{ clientX: 30, clientY: H / 2 }] })
+    jest.advanceTimersByTime(2000)
+    const shiftBefore = page.data.stepShift
+    // 在同一个落点内小幅移动：让位数组必须原样沿用（引用相等 = 没重算）。
+    page.onStepTouchMove({ touches: [{ clientX: 30, clientY: H / 2 + 8 }] })
+    expect(page.data.stepHover).toBe(0)
+    expect(page.data.stepShift).toBe(shiftBefore)
+    expect(page.data.stepDragY).toBe(8) // 跟手位移仍然跟上了
+    page.onStepTouchEnd({ type: 'touchend' })
+    wx.__cellRectsBySel = null
+    jest.useRealTimers()
   })
 
   test('时间轴左轴：节点色取该段首个灯效主题色，两格都空则灰且标记 allEmpty', () => {
@@ -1172,7 +1401,8 @@ describe('pin-detail 页（#27）', () => {
     expect(cmd1).toBe(CMD.WRITE_CONFIG)
     expect(cmd2).toBe(CMD.APPLY)
     const decoded = decodeConfigBlob(Uint8Array.from(blob))
-    expect(decoded.pins.find((p) => p.pin === 0).groups).toHaveLength(5)
+    // 默认 1 个灯组：blob 里就是 1 组（不再是补齐到上限的 5 组）。
+    expect(decoded.pins.find((p) => p.pin === 0).groups).toHaveLength(1)
     expect(page.data.syncState).toBe('synced')
     jest.useRealTimers()
   })
@@ -1391,9 +1621,13 @@ describe('pin-detail 页（#27）', () => {
     const page = load(0)
     page.onAddStep() // 组 0 变 2 阶段
     expect(page.data.stepAxis).toHaveLength(2)
-    page.onPickGroup({ currentTarget: { dataset: { group: 1 } } }) // 组 1 仍是默认 1 阶段
+    page.onAddGroup() // 新组只有默认 1 阶段，并已成为当前组
     expect(page.data.stepAxis).toHaveLength(1)
-    expect(page.data.stepsTotal).toBe(5)
+    // 切回组 0：2 阶段的时间轴回来。
+    page.onPickGroup({ currentTarget: { dataset: { group: 0 } } })
+    expect(page.data.stepAxis).toHaveLength(2)
+    // 组 0 总时长 10s（两段各 5s）。
+    expect(page.data.stepsTotal).toBe(10)
   })
 
   test('渐变色带：彩虹有渐变、常亮无', () => {

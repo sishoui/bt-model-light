@@ -27,7 +27,8 @@ const {
   POWER_DEFAULT,
 } = require('../../utils/deviceStore')
 const { friendlyMessage, logError } = require('../../utils/errorHandler')
-const { validateConfig } = require('../../utils/configCodec')
+const { validateConfig, extractPreset, applyPreset, validatePresetPayload, describeClamped, CONFIG_VERSION } = require('../../utils/configCodec')
+const presetStore = require('../../utils/presetStore')
 const autoSync = require('../../utils/autoSync')
 const cloudSync = require('../../utils/cloudSync')
 const GEN = require('../../utils/protocol_gen')
@@ -121,8 +122,58 @@ Page({
     editPin: 0, // editTarget === 'pin' 时的引脚号
     draftName: '', // 弹窗内编辑的名称草稿
     draftImg: '', // 弹窗内编辑的图片路径草稿
+    // 预设面板（ADR-0038）：整机级入口在舞台长按菜单里。
+    presetOpen: false,
+    presetMode: 'apply',
+    presetTitle: '',
+    presetHint: '',
+    // 存模式给面板的实时预览载荷（应用模式为 null）。
+    presetDraft: null,
     // 新手引导：首次打开空态时展示一次（Storage 记录关闭）
     showAddGuide: false,
+    // 沉浸式导航（navigationStyle: custom）：舞台图铺到屏幕最上，原生导航栏不占位。
+    // 顶部标题因此要自己避让右上角胶囊，几何在 onLoad 量一次。
+    // headTop / headRight 是内联到 `.hero__title` 的 px 值（0 = 还没量到，仅首帧前存在）。
+    headTop: 0,
+    headRight: 0,
+    // 模拟提示条不能与胶囊按钮同一行（整条胶囊会被压住），它挂在胶囊下沿之下：
+    // 这是同一份几何的下沿值，只有提示条用。
+    bannerTop: 0,
+  },
+
+  onLoad() {
+    this._measureNavSafeArea()
+  },
+
+  // 量沉浸式下顶部要避让的几何。
+  //
+  // 三处用途不同，所以量三个值（都用胶囊而不是「状态栏高度」推算：胶囊在状态栏内
+  // 偏下，各机型状态栏高度又不一，只有胶囊的实测矩形是可靠的）：
+  //   headTop    名称那一行与胶囊齐平 → 取胶囊的 top
+  //   headRight  名称右侧让出胶囊宽度 → 屏宽 − 胶囊左沿 + 8px
+  //   bannerTop  模拟提示条挂在胶囊之下 → 取胶囊的 bottom + 8px
+  // 取不到胶囊信息（老基础库/测试）时退回 状态栏 + 4 / 右 16px / 状态栏 + 44。
+  _measureNavSafeArea() {
+    let win = {}
+    try {
+      win = (wx.getWindowInfo && wx.getWindowInfo()) || (wx.getSystemInfoSync && wx.getSystemInfoSync()) || {}
+    } catch (e) {
+      win = {}
+    }
+    const statusBar = win.statusBarHeight || 20
+    const winWidth = win.windowWidth || win.screenWidth || 375
+    let menu = null
+    try {
+      menu = wx.getMenuButtonBoundingClientRect && wx.getMenuButtonBoundingClientRect()
+    } catch (e) {
+      menu = null
+    }
+    const hasMenu = !!(menu && menu.height)
+    this.setData({
+      headTop: Math.round(hasMenu ? menu.top : statusBar + 4),
+      headRight: Math.round(hasMenu ? winWidth - menu.left + 8 : 16),
+      bannerTop: Math.round(hasMenu ? menu.bottom + 8 : statusBar + 44),
+    })
   },
 
   onShow() {
@@ -140,6 +191,21 @@ Page({
     if (typeof this.getTabBar !== 'function') return
     const tabBar = this.getTabBar()
     if (tabBar && typeof tabBar.setData === 'function') tabBar.setData({ selected: 0 })
+  },
+
+  // 弹层打开/关闭时收起/放下 Dock。
+  // Dock 在 page 之外，页面里的固定遮罩（含预设面板的 .preset-mask）盖不住它，
+  // 面板升起来时它仍浮在底部，像"预设按钮和 tab 重合"。只能通过它自己的 data 控制。
+  _setDockHidden(hidden) {
+    if (typeof this.getTabBar !== 'function') return
+    const tabBar = this.getTabBar()
+    if (tabBar && typeof tabBar.setData === 'function') tabBar.setData({ hidden: !!hidden })
+  },
+
+  // 预设面板的显隐统一走这里：面板开着时 Dock 必须收起来。
+  _setPresetOpen(patch) {
+    this.setData(patch)
+    this._setDockHidden(!!patch.presetOpen)
   },
 
   onHide() {
@@ -528,11 +594,49 @@ Page({
     autoSync.scheduleBrightness(currentId, value)
   },
 
-  // ---- 长按 → 编辑名称 / 图片 ------------------------------------------------
+  // ---- 长按 → 编辑名称 / 图片 / 整机预设 --------------------------------------
   // 舞台长按改设备名与设备图；引脚卡长按改该引脚名与引脚图。
   // 引脚名称/图片是纯本地展示字段（configCodec 编码时忽略），所以只落 Storage，
   // 不排下发——改名不该产生空口流量。
+  //
+  // 舞台长按仍保留整机预设的入口（老用户顺手），但**不再是唯一入口**：
+  // 只挂在长按里等于藏起来，没人会去长按主视觉。见 onOpenDevicePresetMenu。
   onHeroLongPress() {
+    const hasDevice = !!(this._currentDeviceId() && this.data.pins.length)
+    const actions = hasDevice ? ['编辑名称与图片', '存为整机预设', '应用整机预设'] : ['编辑名称与图片']
+    wx.showActionSheet({
+      itemList: actions,
+      success: (res) => {
+        if (res.tapIndex === 0) this._openDeviceEdit()
+        else if (res.tapIndex === 1) this.onOpenDevicePresetSave()
+        else if (res.tapIndex === 2) this.onOpenDevicePresetApply()
+      },
+    })
+  },
+
+  // 整机预设的**可见**入口（「引脚」标题行右侧的「预设」钮）。
+  // 与引脚页 onOpenPinPresetMenu 同构：存为 / 应用放同一个选择器里，
+  // 标题行只放一个钮。没有设备或没有配置时只给「存为」——预设没对象时
+  // 应用无从谈起，给个空列表不如不给。
+  onOpenDevicePresetMenu() {
+    if (!this._currentDeviceId()) {
+      wx.showToast({ title: '先连接一台设备', icon: 'none' })
+      return
+    }
+    const config = getDeviceConfig(this._currentDeviceId())
+    const canSave = !!(config && Array.isArray(config.pins) && config.pins.length)
+    const actions = canSave ? ['存为整机预设', '应用整机预设'] : ['应用整机预设']
+    wx.showActionSheet({
+      itemList: actions,
+      success: (res) => {
+        const picked = actions[res.tapIndex]
+        if (picked === '存为整机预设') this.onOpenDevicePresetSave()
+        else this.onOpenDevicePresetApply()
+      },
+    })
+  },
+
+  _openDeviceEdit() {
     this.setData({
       editing: true,
       editTarget: 'device',
@@ -556,6 +660,151 @@ Page({
       draftName: card.customName,
       draftImg: card.img,
     })
+  },
+
+  // ---- 整机预设（ADR-0038） ---------------------------------------------------
+
+  // 存为整机预设：抓当前 8 引脚配置 + 整机亮度。不含设备名/设备图/引脚图。
+  onOpenDevicePresetSave() {
+    const currentId = this._currentDeviceId()
+    if (!currentId) return
+    const config = getDeviceConfig(currentId)
+    if (!config || !Array.isArray(config.pins) || !config.pins.length) {
+      wx.showToast({ title: '还没有可存的灯组配置', icon: 'none' })
+      return
+    }
+    const payload = extractPreset('device', config, { brightness: getDeviceBrightness(currentId) })
+    const verr = validatePresetPayload('device', payload)
+    if (verr) {
+      wx.showToast({ title: verr.message, icon: 'none' })
+      return
+    }
+    this._presetDraft = payload
+    this._setPresetOpen({
+      presetOpen: true,
+      presetMode: 'save',
+      presetTitle: '存为整机预设',
+      presetHint: `会存下 ${payload.pins.length} 个引脚的灯组配置与整机亮度（不含设备名/图片）。`,
+      // 面板顶部画当前配置的实时预览：必须先看对不对，再起名。
+      presetDraft: payload,
+    })
+  },
+
+  // 应用整机预设：先选一条 → 预览确认（覆盖）→ 写回配置与亮度 → 下发。
+  onOpenDevicePresetApply() {
+    if (!this._currentDeviceId()) {
+      wx.showToast({ title: '先连接一台设备', icon: 'none' })
+      return
+    }
+    this._setPresetOpen({
+      presetOpen: true,
+      presetMode: 'apply',
+      presetTitle: '应用整机预设',
+      presetHint: '会覆盖当前设备的全部引脚灯组配置与整机亮度。',
+    })
+  },
+
+  onClosePreset() {
+    this._setPresetOpen({ presetOpen: false })
+  },
+
+  onPresetSave(e) {
+    const { name, description } = e.detail || {}
+    const payload = this._presetDraft
+    if (!payload) {
+      this._setPresetOpen({ presetOpen: false })
+      return
+    }
+    const verr = validatePresetPayload('device', payload)
+    if (verr) {
+      wx.showToast({ title: verr.message, icon: 'none' })
+      return
+    }
+    const entry = presetStore.addPreset({
+      scope: 'device',
+      name,
+      description,
+      payload,
+      schemaVersion: CONFIG_VERSION,
+      meta: { protocolVersion: GEN.PROTOCOL_VERSION.string, firmwareVersion: this.data.firmwareVersion || '' },
+    })
+    if (!entry) {
+      wx.showToast({ title: '预设过大，保存失败', icon: 'none' })
+      return
+    }
+    this._presetDraft = null
+    this._setPresetOpen({ presetOpen: false })
+    if (wx.vibrateShort) wx.vibrateShort({ type: 'light' })
+    wx.showToast({ title: '已存为本机预设', icon: 'none' })
+  },
+
+  onPresetApply(e) {
+    const preset = e.detail && e.detail.preset
+    if (!preset) return
+    const currentId = this._currentDeviceId()
+    if (!currentId) return
+    if (preset.schemaVersion > CONFIG_VERSION) {
+      wx.showToast({ title: '预设来自更新版本的小程序，请先升级', icon: 'none' })
+      return
+    }
+    const verr = validatePresetPayload('device', preset.payload)
+    if (verr) {
+      wx.showToast({ title: verr.message, icon: 'none' })
+      return
+    }
+    // 覆盖整机配置：这是破坏性动作，先确认。
+    const pinCount = (preset.payload.pins || []).length
+    wx.showModal({
+      title: '应用整机预设',
+      content: `将覆盖当前设备的全部引脚配置${preset.payload.brightness !== undefined ? '与整机亮度' : ''}（${pinCount} 个引脚）。原配置不会自动备份。`,
+      confirmText: '覆盖',
+      confirmColor: '#FF383C',
+      success: (res) => {
+        if (res.confirm) this._applyDevicePreset(currentId, preset)
+      },
+    })
+  },
+
+  _applyDevicePreset(currentId, preset) {
+    // 整机级套用时没有逐引脚的 GET_PIN_CAPS 回读（固件能力查询未接进页面），
+    // 所以按协议上限 100 钳制——超出只会发生在确实有更长灯带的机型上。
+    const ledMax = GEN.LIMITS.ledsPerPinMax
+    const applied = applyPreset('device', null, preset.payload, { ledCountOf: () => ledMax })
+    const next = applied.config
+    const verr = validateConfig(next)
+    if (verr) {
+      wx.showToast({ title: verr.message, icon: 'none' })
+      return
+    }
+    // 钳制提示：只在真的改了区间时汇总一条（逐条 Toast 会刷屏）。
+    const clamped = []
+    for (const entry of preset.payload.pins || []) {
+      const before = (entry.groups || []).filter((g) => g && g.ledStart !== 0xff)
+      clamped.push(...describeClamped(before, ledMax))
+    }
+    try {
+      saveDeviceConfig(currentId, next)
+    } catch (err) {
+      wx.showToast({ title: friendlyMessage(err), icon: 'none' })
+      return
+    }
+    // 亮度与配置分两条命令（ADR-0031/0032）：亮度存设备记录，配置进 WRITE_CONFIG。
+    if (applied.brightness !== undefined) {
+      saveDeviceBrightness(currentId, applied.brightness)
+      autoSync.scheduleBrightness(currentId, applied.brightness)
+    }
+    autoSync.schedule(currentId, next)
+    this._setPresetOpen({ presetOpen: false })
+    if (wx.vibrateShort) wx.vibrateShort({ type: 'light' })
+    wx.showToast({
+      title: clamped.length ? `已应用（${clamped.length} 处灯珠区间已收窄）` : '已应用整机预设',
+      icon: 'none',
+    })
+    this._refresh()
+    // 亮度竖条要跟着新亮度走。
+    if (applied.brightness !== undefined) {
+      this.setData({ brightnessPercent: _toPercent(applied.brightness) })
+    }
   },
 
   onDraftNameInput(e) {

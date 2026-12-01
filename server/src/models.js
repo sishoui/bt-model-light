@@ -327,6 +327,176 @@ function listAudit(db, { limit, offset }) {
   return { total, items }
 }
 
+// ---- 预设广场（ADR-0038） ---------------------------------------------------
+//
+// payload 是不透明 JSON 文本：这里只做 parse + 序列化，**不校验灯组结构**
+// （那是小程序 configCodec 的事，服务端复制一份规则必然漂移）。
+// 解析失败的行按"载荷损坏"处理：列表里过滤掉，详情回 404，而不是 500。
+
+function parsePresetRow(row) {
+  if (!row) return null
+  let payload = null
+  let meta = {}
+  try {
+    payload = JSON.parse(row.payload)
+  } catch (e) {
+    return null
+  }
+  try {
+    meta = JSON.parse(row.meta || '{}')
+  } catch (e) {
+    meta = {}
+  }
+  return {
+    id: row.id,
+    scope: row.scope,
+    name: row.name,
+    description: row.description || '',
+    payload,
+    schemaVersion: row.schema_version,
+    meta,
+    status: row.status,
+    applyCount: row.apply_count,
+    reportCount: row.report_count,
+    createdAt: row.created_at,
+    authorId: row.user_id,
+    authorName: row.author_nickname || '',
+  }
+}
+
+// 广场列表：只出 public。sort='hot' 按应用次数，否则最新。
+// keyword 匹配名称或描述（收到 SEARCH_MAX 以内）。
+function listPublicPresets(db, { scope, sort, keyword, limit, offset }) {
+  const where = ["p.status = 'public'"]
+  const args = []
+  if (scope) {
+    where.push('p.scope = ?')
+    args.push(scope)
+  }
+  if (keyword) {
+    where.push('(p.name like ? or p.description like ?)')
+    const like = `%${keyword}%`
+    args.push(like, like)
+  }
+  const clause = `where ${where.join(' and ')}`
+  const total = db.prepare(`select count(*) c from presets p ${clause}`).get(...args).c
+  const order =
+    sort === 'hot' ? 'p.apply_count desc, p.created_at desc, p.id desc' : 'p.created_at desc, p.id desc'
+  const rows = db
+    .prepare(
+      `select p.*, u.nickname as author_nickname
+         from presets p join users u on u.id = p.user_id
+         ${clause} order by ${order} limit ? offset ?`,
+    )
+    .all(...args, limit, offset)
+  return { total, items: rows.map(parsePresetRow).filter(Boolean) }
+}
+
+// 我的提交：含已被下架的（status 要能看出来）。
+function listPresetsForUser(db, userId, { scope, keyword, limit, offset }) {
+  const where = ['p.user_id = ?']
+  const args = [userId]
+  if (scope) {
+    where.push('p.scope = ?')
+    args.push(scope)
+  }
+  if (keyword) {
+    where.push('(p.name like ? or p.description like ?)')
+    const like = `%${keyword}%`
+    args.push(like, like)
+  }
+  const clause = `where ${where.join(' and ')}`
+  const total = db.prepare(`select count(*) c from presets p ${clause}`).get(...args).c
+  const rows = db
+    .prepare(
+      `select p.*, u.nickname as author_nickname
+         from presets p join users u on u.id = p.user_id
+         ${clause} order by p.created_at desc, p.id desc limit ? offset ?`,
+    )
+    .all(...args, limit, offset)
+  return { total, items: rows.map(parsePresetRow).filter(Boolean) }
+}
+
+// 后台列表：默认同时出 public 与 removed（审核/下架都要看得见）。
+function searchPresets(db, { status, scope, keyword, limit, offset }) {
+  const where = []
+  const args = []
+  if (status) {
+    where.push('p.status = ?')
+    args.push(status)
+  }
+  if (scope) {
+    where.push('p.scope = ?')
+    args.push(scope)
+  }
+  if (keyword) {
+    where.push('(p.name like ? or p.description like ? or u.nickname like ?)')
+    const like = `%${keyword}%`
+    args.push(like, like, like)
+  }
+  const clause = where.length ? `where ${where.join(' and ')}` : ''
+  const total = db.prepare(`select count(*) c from presets p join users u on u.id = p.user_id ${clause}`).get(...args).c
+  const rows = db
+    .prepare(
+      `select p.*, u.nickname as author_nickname
+         from presets p join users u on u.id = p.user_id
+         ${clause} order by p.created_at desc, p.id desc limit ? offset ?`,
+    )
+    .all(...args, limit, offset)
+  return { total, items: rows.map(parsePresetRow).filter(Boolean) }
+}
+
+function findPresetById(db, id) {
+  const row = db
+    .prepare(
+      `select p.*, u.nickname as author_nickname
+         from presets p join users u on u.id = p.user_id where p.id = ?`,
+    )
+    .get(id)
+  return parsePresetRow(row)
+}
+
+function createPreset(db, userId, { scope, name, description, payload, schemaVersion, meta, now }) {
+  const info = db
+    .prepare(
+      `insert into presets (user_id, scope, name, description, payload, schema_version, meta, created_at)
+       values (?, ?, ?, ?, ?, ?, ?, ?)`,
+    )
+    .run(
+      userId,
+      scope,
+      name,
+      description || '',
+      typeof payload === 'string' ? payload : JSON.stringify(payload),
+      schemaVersion,
+      JSON.stringify(meta || {}),
+      now,
+    )
+  return findPresetById(db, Number(info.lastInsertRowid))
+}
+
+// 应用计数 +1：只对 public 生效（下架的不再计数）。
+function bumpPresetApply(db, id) {
+  const info = db.prepare("update presets set apply_count = apply_count + 1 where id = ? and status = 'public'").run(id)
+  return info.changes > 0
+}
+
+// 举报计数 +1：同样只对 public 生效。
+function bumpPresetReport(db, id) {
+  const info = db.prepare("update presets set report_count = report_count + 1 where id = ? and status = 'public'").run(id)
+  return info.changes > 0
+}
+
+// 软删 / 下架：status 切到 removed 并记时间。传 null 即恢复 public。
+function setPresetStatus(db, id, status, now) {
+  if (status === 'public') {
+    db.prepare("update presets set status = 'public', removed_at = null where id = ?").run(id)
+  } else {
+    db.prepare("update presets set status = 'removed', removed_at = ? where id = ?").run(now, id)
+  }
+  return findPresetById(db, id)
+}
+
 module.exports = {
   publicUser,
   publicDevice,
@@ -347,6 +517,15 @@ module.exports = {
   setDeviceFirmwareVersion,
   deleteDevice,
   overviewCounts,
+  parsePresetRow,
+  listPublicPresets,
+  listPresetsForUser,
+  searchPresets,
+  findPresetById,
+  createPreset,
+  bumpPresetApply,
+  bumpPresetReport,
+  setPresetStatus,
   userGrowth,
   deviceGrowth,
   searchUsers,

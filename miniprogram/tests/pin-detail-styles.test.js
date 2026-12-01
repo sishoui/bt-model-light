@@ -13,7 +13,10 @@
 const fs = require('fs')
 const path = require('path')
 
+// 阶段卡与图层行的样式在 styles/timeline.wxss（页面 @import 它），
+// 断言因此读**两份的合并**：页面自己的 + 共享的。
 const WXSS = path.join(__dirname, '../pages/pin-detail/pin-detail.wxss')
+const SHARED_WXSS = path.join(__dirname, '../styles/timeline.wxss')
 const WXML = path.join(__dirname, '../pages/pin-detail/pin-detail.wxml')
 
 // 取某个选择器的声明块（多选择器分组、跨行书写都按归一化空白后匹配）。
@@ -39,12 +42,21 @@ function prop(block, name) {
   return m ? m[1].trim() : ''
 }
 
+// 取数值（z-index 这类比较用）：缺失或非数字返回 NaN，比较时天然失败。
+function num(value) {
+  const m = String(value).match(/-?\d+/)
+  return m ? Number(m[0]) : NaN
+}
+
 describe('pin-detail 竖向时间轴布局约束', () => {
   let css
   let wxml
 
   beforeEach(() => {
-    css = fs.readFileSync(WXSS, 'utf8')
+    // @import 行在正则下不是合法规则（无声明块），会让它后面的块被切歪；
+    // 先剥掉再拼，两份文件才能当成一份 CSS 解析。
+    const strip = (s) => s.replace(/^\s*@import[^\n]*$/gm, '')
+    css = strip(fs.readFileSync(WXSS, 'utf8')) + '\n' + strip(fs.readFileSync(SHARED_WXSS, 'utf8'))
     wxml = fs.readFileSync(WXML, 'utf8')
   })
 
@@ -82,10 +94,92 @@ describe('pin-detail 竖向时间轴布局约束', () => {
     expect(wxml).not.toContain('onSelectStage')
   })
 
-  test('升序按钮绑 onMoveStep，方向由 data-dir 传（±1）', () => {
-    expect(wxml).toContain('onMoveStep')
-    expect(wxml).toContain('data-dir="-1"')
-    expect(wxml).toContain('data-dir="1"')
+  test('阶段排序是长按左侧时长圆点拖拽：手势绑在轴点，旧 ↑↓ 按钮已删干净', () => {
+    // 拖拽三件套绑在**左轴时长圆点**上（不是卡片）：卡片里全是可拖控件，
+    // 在卡上起手会和刻度轴/输入框抢手势。
+    const dotBlock = wxml.slice(wxml.indexOf('class="tl-axis__dot'), wxml.indexOf('class="tl-card'))
+    for (const ev of ['bindtouchstart="onStepTouchStart"', 'bindtouchmove="onStepTouchMove"', 'bindtouchend="onStepTouchEnd"']) {
+      expect(dotBlock).toContain(ev)
+    }
+    // 轴点同时保留单击开时长轴：catchtap 才不会被 touch 事件链吃掉。
+    expect(dotBlock).toContain('catchtap="onToggleGauge"')
+    // 卡片上不再挂拖拽手势（否则卡内控件又会被抢）。
+    const cardOpen = wxml.slice(wxml.indexOf('class="tl-card '), wxml.indexOf('<!-- 卡头'))
+    expect(cardOpen).not.toContain('onStepTouchStart')
+    // 旧 ↑↓ 按钮（onMoveStep / data-dir / .tl-card__move）不得回归。
+    expect(wxml).not.toContain('onMoveStep')
+    expect(wxml).not.toContain('data-dir=')
+    expect(wxml).not.toContain('tl-card__move')
+    expect(css).not.toContain('.tl-card__move')
+    // 拖动态靠 page-style 锁页面滚动（纵向拖动与滚动抢手势的根治手段）。
+    expect(wxml).toMatch(/<page-meta[^>]*page-style="\{\{pageScrollLocked/)
+    // 被拖卡浮起跟手（fixed 钉在按下位置，独立合成层）；其余卡收成标题行并让位：
+    // 两组状态类都要有几何过渡，不允许瞬变。
+    const drag = ruleBody(css, '.tl-card--drag')
+    expect(prop(drag, 'position')).toBe('fixed')
+    expect(prop(drag, 'transform')).toContain('--drag-y')
+    expect(prop(drag, 'will-change')).toContain('transform')
+    expect(prop(drag, 'transition')).not.toBe('')
+    const collapsed = ruleBody(css, '.tl-card--collapsed')
+    expect(prop(collapsed, 'transform')).toContain('--shift')
+    expect(prop(collapsed, 'transition')).not.toBe('')
+  })
+
+  test('拖拽行距：CSS 行高与 JS 的 STEP_ROW_PITCH_RPX 必须一致', () => {
+    // 落点换算与让位位移都用 JS 那个常量（px），行高由 CSS 钉住（rpx）。
+    // 两边漂了会表现为"拖一行却跳两行 / 永远差半行"，接口测试看不出来。
+    const row = ruleBody(css, '.timeline--dragging .tl-row')
+    const cssRpx = Number((prop(row, 'height').match(/-?\d+/) || [])[0])
+    expect(cssRpx).toBeGreaterThan(0)
+    const js = fs.readFileSync(path.join(__dirname, '../pages/pin-detail/pin-detail.js'), 'utf8')
+    const jsRpx = Number((js.match(/STEP_ROW_PITCH_RPX\s*=\s*(\d+)/) || [])[1])
+    expect(jsRpx).toBe(cssRpx)
+  })
+
+  test('跟手位移只在容器上引用一次：挂在卡片循环里会让每帧重算全部样式', () => {
+    // 这是拖拽卡顿的根因，纯性能缺陷、接口断言抓不到，只能在这里守。
+    // 模板里 stepDragY 只允许出现在 .timeline 容器的 style 上（被拖卡继承 CSS 变量）。
+    const body = wxml.replace(/<!--[\s\S]*?-->/g, '') // 剥掉注释再数
+    const hits = body.split('stepDragY').length - 1
+    expect(hits).toBe(1)
+    // 且那一次必须在容器（timeline）上，不在卡片循环体内。
+    const timelineTag = body.slice(body.indexOf('class="timeline'), body.indexOf('class="tl-row'))
+    expect(timelineTag).toContain('stepDragY')
+    const cardTag = body.slice(body.indexOf('class="tl-card '), body.indexOf('<!-- 卡头'))
+    expect(cardTag).not.toContain('stepDragY')
+    // 跟手不能带 transform 过渡：过渡会让卡片始终慢手指一帧，连续拖动就是"发涩"。
+    const drag = ruleBody(css, '.tl-card--drag')
+    expect(prop(drag, 'transition')).not.toContain('transform')
+  })
+
+  test('拖拽手柄（左轴圆点）有按下/拖动态反馈', () => {
+    const on = ruleBody(css, '.tl-axis__dot--drag')
+    expect(prop(on, 'transform')).toContain('scale(')
+    expect(prop(on, 'transition') || prop(ruleBody(css, '.tl-axis__dot'), 'transition')).not.toBe('')
+    expect(wxml).toContain('tl-axis__dot--drag')
+  })
+
+  test('拖动态卡片只剩标题：正文走 grid 0fr 收起，松手一起展开', () => {
+    // 正文（图层区 + 时长轴 + 空提示）在拖动态收成零高，卡头那句不跟着收。
+    expect(wxml).toMatch(/class="tl-card__body \{\{dragStep >= 0 \? 'tl-card__body--closed'/)
+    expect(wxml.indexOf('tl-card__head')).toBeLessThan(wxml.indexOf('tl-card__body'))
+    const body = ruleBody(css, '.tl-card__body')
+    expect(prop(body, 'display')).toBe('grid')
+    expect(prop(body, 'grid-template-rows')).toBe('1fr')
+    expect(prop(body, 'transition')).toContain('grid-template-rows')
+    const closed = ruleBody(css, '.tl-card__body--closed')
+    expect(prop(closed, 'grid-template-rows')).toBe('0fr')
+    // 内层必须 min-height:0 + overflow:hidden，零高时才收得干净。
+    const inner = ruleBody(css, '.tl-card__body-inner')
+    expect(prop(inner, 'min-height')).toBe('0')
+    expect(prop(inner, 'overflow')).toBe('hidden')
+  })
+
+  test('入场动画用 backwards：both 会把终帧 transform 永久占住，拖拽位移就失效', () => {
+    const card = ruleBody(css, '.tl-card')
+    expect(prop(card, 'animation')).toMatch(/backwards/)
+    // 位移/让位都走 transform，卡上必须有 transform 过渡。
+    expect(prop(card, 'transition')).toContain('transform')
   })
 
   test('模板已无图层配置弹窗与 3D 预览（改圆环 + 刻度轴）', () => {
@@ -145,18 +239,59 @@ describe('pin-detail 竖向时间轴布局约束', () => {
     expect(wxml).toContain('onPickEffect')
   })
 
-  test('灯组与灯效共用同一套磁贴面板外壳（不再用原生 picker 下拉）', () => {
-    // 两者都走 .pick-mask / .pick-panel / .pick-card，只有网格列数与卡内容不同。
-    expect(wxml).toContain('class="pick-mask"')
-    expect(wxml).toMatch(/pick-panel__title">选择灯组/)
-    expect(wxml).toMatch(/pick-panel__title">选择灯效/)
-    // 旧的原生 picker 与独立样式类已清理。
+  test('引脚页灯组全在一行等分撑满：1 个占满整行，5 个各占 1/5', () => {
+    // 一行 flex + 每卡 flex:1 → 灯组数变化时自动等分，不会留空槽也不会挤在左边。
+    expect(wxml).toContain('class="group-row"')
+    expect(wxml).toMatch(/class="group-card[^"]*"\s+data-group="\{\{gi\}\}"\s+bindtap="onPickGroup"/)
+    const row = ruleBody(css, '.group-row')
+    expect(prop(row, 'display')).toBe('flex')
+    // 不能是 grid 固定 5 列：只有 1 组时那样会挤在一格。
+    expect(prop(row, 'grid-template-columns')).toBe('')
+    expect(prop(ruleBody(css, '.group-card'), 'flex')).toMatch(/^1(\s|$)/)
+    // flex 子项默认不缩：必须 min-width:0 + 省略号，5 等分才不会撑破整行。
+    expect(prop(ruleBody(css, '.group-card'), 'min-width')).toBe('0')
+    expect(prop(ruleBody(css, '.group-card__name'), 'text-overflow')).toBe('ellipsis')
+    expect(prop(ruleBody(css, '.group-card__range'), 'text-overflow')).toBe('ellipsis')
+    // 卡内三行：组号 + 名称 + 灯珠区间。
+    expect(wxml).toMatch(/group-card__no[\s\S]{0,200}group-card__name[\s\S]{0,200}group-card__range/)
+    // 旧的药丸选择器、灯组弹板、以及上一版的纵向横条样式都已清理。
+    expect(wxml).not.toContain('onOpenGroupPicker')
+    expect(wxml).not.toContain('groupPickerOpen')
+    expect(wxml).not.toMatch(/pick-panel__title">选择灯组/)
+    expect(css).not.toContain('.group-select')
+    expect(css).not.toContain('.pick-grid--groups')
+    expect(css).not.toContain('.group-list')
+    expect(css).not.toContain('.group-card__mark')
+    expect(css).not.toContain('.group-card__dot')
+    // 更早的两轮重构留下的东西也别回来。
     expect(wxml).not.toContain('mode="selector"')
-    expect(wxml).not.toContain('group-select__picker')
     expect(css).not.toContain('.effect-panel')
     expect(css).not.toContain('.effect-card')
-    // 5 个灯组单行铺开，不成两行。
-    expect(prop(ruleBody(css, '.pick-grid--groups'), 'grid-template-columns')).toBe('repeat(5, 1fr)')
+    // 灯效面板仍在（只删灯组那一个面板）。
+    expect(wxml).toMatch(/pick-panel__title">选择灯效/)
+  })
+
+  test('配置弹窗灯组方块：显示灯珠范围，满 5 组时添加块不渲染', () => {
+    // 方块列表在弹窗内（切换/新增/删除都在这里，引脚页只管切组）。
+    expect(wxml).toContain('class="group-tiles"')
+    expect(wxml).toMatch(/class="group-tile[^"]*"\s+data-group="\{\{gi\}\}"\s+bindtap="onPickGroup"/)
+    const tile = ruleBody(css, '.group-tile')
+    expect(prop(tile, 'border-radius')).not.toBe('') // 圆角
+    expect(prop(tile, 'height')).not.toBe('') // 方块有明确高度
+    // 方块里三行：组号 + 灯珠范围 + 颗数（长名称放不下，归下方输入框）。
+    expect(wxml).toMatch(/group-tile__no[\s\S]{0,300}group-tile__leds[\s\S]{0,200}group-tile__count/)
+    expect(wxml).toMatch(/group-tile__leds[^>]*>\{\{grp\.ledStart === 255 \? '未选' : grp\.ledStart \+ '-' \+ grp\.ledEnd\}\}/)
+    // 新增块：虚线 + 加号；满 5 组时整个块 wx:if 掉（不留禁用态。
+    expect(wxml).toMatch(/group-tile--add[\s\S]{0,200}onAddGroup/)
+    expect(wxml).toMatch(/wx:if="\{\{groups\.length < groupsPerPinMax\}\}"[\s\S]{0,200}group-tile--add/)
+    expect(wxml).toMatch(/group-tile__plus">＋/)
+    expect(prop(ruleBody(css, '.group-tile--add'), 'border')).toMatch(/dashed/)
+    expect(wxml).not.toContain('group-tile--add-off')
+    expect(css).not.toContain('.group-tile--add-off')
+    // 删除钮：只有当前组且不止一组时出现，catchtap 拦住冒泡（删的时候不会先切组）。
+    expect(wxml).toMatch(/groups\.length > 1 && activeGroup === gi[\s\S]{0,300}catchtap="onDeleteGroup"/)
+    // 引脚页那套横条样式不要混进弹窗（反之亦然）。
+    expect(css).not.toContain('.group-grid')
   })
 
   test('点击只描边高亮，不给内圈染底（否则进度弧 + 染盘会被读成扇形）', () => {
@@ -233,20 +368,29 @@ describe('pin-detail 竖向时间轴布局约束', () => {
     expect(prop(ruleBody(css, '.layer-row__inner'), 'overflow')).toBe('hidden')
   })
 
-  test('空槽的磁贴/删除按钮靠类名收起，不是 wx:if 直接摘掉', () => {
-    // 磁贴与删除按钮只在已配置时可用，但节点必须常驻才能播"缩进去"。
-    expect(wxml).toMatch(/effect-tile--gone/)
-    expect(wxml).toMatch(/layer-row__del--gone/)
-    expect(wxml).not.toMatch(/wx:if="\{\{!layer\.empty\}\}"[\s\S]{0,120}effect-tile/)
+  test('空槽卡片只有一行添加：卡头在已配置内容里，跟着一起收起', () => {
+    // 空槽不再单独收起磁贴/删除按钮——整个卡头搬进「已配置」那个 content 容器，
+    // 空槽时随 grid-template-rows: 0fr 一起收成零高，卡片高度就是一行添加。
+    const emptyPart = wxml.slice(0, wxml.indexOf('layer-row__content--{{layer.empty ? \'closed\''))
+    expect(emptyPart).not.toContain('layer-row__head')
+    expect(emptyPart).not.toContain('effect-tile')
+    expect(emptyPart).not.toContain('layer-row__del')
+    expect(emptyPart).toContain('layer-row__add-text')
 
-    const tile = ruleBody(css, '.effect-tile--gone')
-    expect(prop(tile, 'opacity')).toBe('0')
-    expect(prop(tile, 'max-width')).toBe('0')
-    // 收起动画要真的能播：基类必须过渡 max-width。
-    expect(prop(ruleBody(css, '.effect-tile'), 'transition')).toContain('max-width')
-    const del = ruleBody(css, '.layer-row__del--gone')
-    expect(prop(del, 'width')).toBe('0')
-    expect(prop(ruleBody(css, '.layer-row__del'), 'transition')).toContain('width')
+    // 旧的逐元素收起机制已无节点使用，类名与过渡一并清掉。
+    expect(wxml).not.toMatch(/effect-tile--gone/)
+    expect(wxml).not.toMatch(/layer-row__del--gone/)
+    expect(css).not.toContain('.effect-tile--gone')
+    expect(css).not.toContain('.layer-row__del--gone')
+    // 「图层 N · 角色」标题已删除。
+    expect(css).not.toContain('.layer-row__title')
+  })
+
+  test('空槽不再为卡头留 padding，高度压到一行', () => {
+    const empty = ruleBody(css, '.layer-row--empty')
+    expect(prop(empty, 'padding')).toBe('0 20rpx')
+    // 收起 padding 也是过渡的，换态不跳。
+    expect(prop(ruleBody(css, '.layer-row'), 'transition')).toContain('padding')
   })
 
   test('空槽虚线框不参与布局（border 会让换态时整行重排）', () => {
@@ -259,5 +403,84 @@ describe('pin-detail 竖向时间轴布局约束', () => {
     // 显隐是透明度过渡，不是 display 切换。
     expect(prop(frame, 'opacity')).toBe('0')
     expect(prop(ruleBody(css, '.layer-row--empty::after'), 'opacity')).toBe('1')
+  })
+
+  // 顶部舞台改成与首页同一语汇（图铺满屏宽、不套卡片、名称/开关压在图下缘）。
+  // 这几条守的是"别退回小卡片"：退回后 128rpx 的小方图 + bt-card 白底会重新出现，
+  // 而那正是这次要改掉的东西。
+  describe('顶部舞台（与首页同一语汇）', () => {
+    test('图铺满屏宽，不再被卡片包裹', () => {
+      // 舞台不能是 bt-card：白底 + 圆角 + 外 margin 会把图缩回卡片里。
+      expect(wxml).not.toMatch(/class="[^"]*bt-card[^"]*pin-head-card/)
+      expect(wxml).not.toContain('pin-head-card')
+      const stage = ruleBody(css, '.pin-stage')
+      expect(prop(stage, 'position')).toBe('relative')
+      expect(prop(stage, 'width')).toBe('100%')
+      // 舞台不留横向 margin/padding，图才能贴到屏幕两边。
+      expect(prop(stage, 'margin')).toBe('')
+    })
+
+    test('图片撑满舞台，带底部压暗保证压图文字可读', () => {
+      const img = ruleBody(css, '.pin-stage__img')
+      expect(prop(img, 'position')).toBe('absolute')
+      expect(prop(img, 'width')).toBe('100%')
+      expect(prop(img, 'height')).toBe('100%')
+      // 有图才渲染压暗层：无图空态走柔光底，压暗没有意义。
+      expect(wxml).toMatch(/wx:if="\{\{img\}\}" class="pin-stage__scrim"/)
+      expect(prop(ruleBody(css, '.pin-stage__scrim'), 'background')).not.toBe('')
+    })
+
+    test('名称与开关同一行：名称可伸缩、开关不被压扁', () => {
+      // input 不能省略号，所以超长名字会横滚；靠 gap 留呼吸位而不是挤压开关。
+      const name = ruleBody(css, '.pin-stage__name')
+      expect(prop(name, 'flex')).toBe('1')
+      expect(prop(name, 'min-width')).toBe('0')
+      expect(parseInt(prop(ruleBody(css, '.pin-stage__row'), 'gap'), 10)).toBeGreaterThan(16)
+      expect(prop(ruleBody(css, '.pin-stage__switch'), 'flex-shrink')).toBe('0')
+    })
+
+    test('无图空态有自己的灯泡占位，不依赖有图背景', () => {
+      expect(wxml).toMatch(/wx:if="\{\{!img\}\}" class="pin-stage__placeholder"/)
+      expect(wxml).toContain('pin-stage__placeholder-bulb')
+      expect(prop(ruleBody(css, '.pin-stage--empty::after'), 'background')).not.toBe('')
+    })
+
+    // 沉浸式：图要顶到屏幕最上，代价是原生返回键没了，必须自绘一个。
+    test('关掉原生导航栏，图才能铺到屏幕最顶', () => {
+      const cfg = JSON.parse(fs.readFileSync(path.join(__dirname, '../pages/pin-detail/pin-detail.json'), 'utf8'))
+      expect(cfg.navigationStyle).toBe('custom')
+      // 舞台不能有上边距/上内边距——那会把图顶下来一截。
+      const stage = ruleBody(css, '.pin-stage')
+      expect(prop(stage, 'margin-top')).toBe('')
+      const pageBlock = ruleBody(css, '.page')
+      expect(prop(pageBlock, 'padding').split(/\s+/)[0]).toBe('0')
+    })
+
+    test('自绘返回钮：与胶囊同一行，且绑了返回处理', () => {
+      // navTop 由 onLoad 量胶囊的 top 后内联；缺失时钮会钻到状态栏里。
+      expect(wxml).toMatch(/class="pin-stage__nav"\s+style="top: \{\{navTop\}\}px;/)
+      expect(wxml).toMatch(/class="pin-stage__back[^"]*"\s+bindtap="onNavBack"/)
+      // 沉浸式下没有原生返回键，这个钮是唯一出路，不能被别的层盖住。
+      const nav = ruleBody(css, '.pin-stage__nav')
+      expect(prop(nav, 'position')).toBe('absolute')
+      expect(num(prop(nav, 'z-index'))).toBeGreaterThan(num(prop(ruleBody(css, '.pin-stage__scrim'), 'z-index')))
+    })
+
+    test('顶栏右沿让开原生胶囊（「预设」钮必须停在胶囊左边）', () => {
+      // 这一行与胶囊同一水平带；胶囊是原生层，永远盖在小程序内容之上。
+      // 右沿只给设计边距时，「预设」钮整个落在胶囊下面 → 点了没反应。
+      // 所以右沿必须内联 navRight（= 屏宽 − 胶囊左沿 + 8），与首页名称行同一算法。
+      expect(wxml).toMatch(/class="pin-stage__nav"\s+style="top: \{\{navTop\}\}px; right: \{\{navRight\}\}px;"/)
+      // 页面数据里要有 navRight，且默认值不能让钮贴死右沿。
+      const js = fs.readFileSync(path.join(__dirname, '../pages/pin-detail/pin-detail.js'), 'utf8')
+      expect(js).toMatch(/navRight:\s*\d+/)
+      // 量算函数里必须从胶囊矩形反推右沿，而不是写死。
+      expect(js).toMatch(/navRight:\s*Math\.round\(hasMenu \? winWidth - menu\.left \+ 8 : 16\)/)
+    })
+
+    test('模拟提示条避到胶囊下方（不能与胶囊同高）', () => {
+      // 提示条是通栏的，与胶囊同高会被它压住整段文字。
+      expect(wxml).toMatch(/class="sim-banner-safe"\s+style="padding-top: \{\{bannerTop\}\}px;"/)
+    })
   })
 })

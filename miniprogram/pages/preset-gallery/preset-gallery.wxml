@@ -1,0 +1,174 @@
+<!-- 预设广场（ADR-0038）：两个 Tab。
+     广场 = 服务端公开预设（浏览/筛选/搜索/存到本机/举报）；
+     我的 = 本机预设（发布到广场/删除/复制）。
+     套用不在这里做——套用要目标上下文（哪台设备哪个引脚），回各自编辑页「应用预设」。
+
+     列表形态与预设面板一致：一条预设一张**白卡**（页面灰底上浮起），
+     卡头可点，卡内是**多级折叠菜单**（引脚 → 灯组 → 阶段 → 图层，每级可单独开合）。 -->
+<view class="page page--dock">
+
+  <!-- Tab 切换 -->
+  <view class="bt-segmented gallery-tabs">
+    <view
+      class="bt-segmented__item {{tab === 'mine' ? 'bt-segmented__item--on' : ''}}"
+      data-tab="mine"
+      bindtap="onSwitchTab"
+    >我的预设</view>
+    <!-- 广场未开放时文案已写明「（未开放）」，不再用透明度表达禁用态——
+         动效守卫（motion-styles）不允许页面级几何/显隐瞬变，而这里也没必要。 -->
+    <view
+      class="bt-segmented__item {{tab === 'gallery' ? 'bt-segmented__item--on' : ''}}"
+      data-tab="gallery"
+      bindtap="onSwitchTab"
+    >广场{{galleryEnabled ? '' : '（未开放）'}}</view>
+  </view>
+
+  <!-- 筛选：五级 scope + 排序 -->
+  <view class="gallery-filters">
+    <scroll-view class="gallery-scopes" scroll-x>
+      <view class="gallery-scopes__inner">
+        <view
+          wx:for="{{scopes}}"
+          wx:key="key"
+          wx:for-item="s"
+          class="gallery-chip {{scope === s.key ? 'gallery-chip--on' : ''}}"
+          data-scope="{{s.key}}"
+          bindtap="onPickScope"
+        >{{s.label}}</view>
+      </view>
+    </scroll-view>
+    <view wx:if="{{tab === 'gallery'}}" class="gallery-sorts">
+      <view class="gallery-sort {{sort === 'latest' ? 'gallery-sort--on' : ''}}" data-sort="latest" bindtap="onPickSort">最新</view>
+      <view class="gallery-sort {{sort === 'hot' ? 'gallery-sort--on' : ''}}" data-sort="hot" bindtap="onPickSort">最热</view>
+    </view>
+  </view>
+
+  <!-- 搜索 -->
+  <view class="gallery-search">
+    <input
+      class="gallery-search__input"
+      value="{{q}}"
+      placeholder="搜索名称或描述"
+      placeholder-class="gallery-search__placeholder"
+      bindinput="onSearchInput"
+      bindconfirm="onSearchConfirm"
+    />
+    <text class="gallery-search__go" bindtap="onSearchConfirm">搜索</text>
+  </view>
+
+  <!-- ===== 广场列表 ===== -->
+  <block wx:if="{{tab === 'gallery'}}">
+    <view wx:if="{{!galleryEnabled}}" class="gallery-empty">
+      <text class="gallery-empty__title">广场暂未开放</text>
+      <text class="gallery-empty__hint">本机预设不受影响：在任何编辑页点「存为预设」都能用，「我的预设」里可随时查看</text>
+    </view>
+
+    <view wx:elif="{{loading && !items.length}}" class="gallery-empty">
+      <text class="gallery-empty__hint">加载中…</text>
+    </view>
+
+    <view wx:elif="{{!items.length}}" class="gallery-empty">
+      <text class="gallery-empty__title">还没有匹配的预设</text>
+      <text class="gallery-empty__hint">换个级别或关键词试试</text>
+    </view>
+
+    <block wx:else>
+      <view wx:for="{{items}}" wx:key="id" class="pcard gallery-card">
+        <view class="pcard__head bt-pressable" data-id="{{item.id}}" data-kind="gallery" bindtap="onToggleItem">
+          <view class="pcard__title-wrap">
+            <text class="pcard__title">{{item.name}}</text>
+            <text class="pcard__meta">{{item.scopeLabel}} · {{item.summary}}</text>
+          </view>
+          <view class="pcard__caret {{expandedId === 'g:' + item.id ? 'pcard__caret--open' : ''}}"></view>
+        </view>
+        <view class="pcard__body {{expandedId === 'g:' + item.id ? 'pcard__body--open' : ''}}">
+          <view class="pcard__body-inner">
+            <block wx:if="{{item.rows}}">
+              <text wx:if="{{item.description}}" class="pcard__desc">{{item.description}}</text>
+              <view class="pcard__tree">
+                <view
+                  wx:for="{{item.rows}}"
+                  wx:key="id"
+                  wx:for-item="row"
+                  class="ptree__row ptree__row--{{row.level}} {{row.muted ? 'ptree__row--muted' : ''}} {{row.foldable ? 'ptree__row--foldable' : ''}}"
+                  data-id="{{row.id}}"
+                  data-preset="{{item.id}}"
+                  bindtap="onToggleBranch"
+                >
+                  <view wx:if="{{row.foldable}}" class="ptree__caret {{row.open ? 'ptree__caret--open' : ''}}"></view>
+                  <view wx:else class="ptree__dot"></view>
+                  <text class="ptree__text">{{row.text}}</text>
+                </view>
+              </view>
+              <view class="pcard__actions">
+                <text class="pcard__meta2">{{item.authorName || '匿名'}} · 应用 {{item.applyCount || 0}}</text>
+                <view class="pcard__btns">
+                  <text class="pcard__del" data-id="{{item.id}}" catchtap="onReport">举报</text>
+                  <text class="pcard__apply" data-id="{{item.id}}" catchtap="onCopyToLocal">存到本机</text>
+                </view>
+              </view>
+            </block>
+          </view>
+        </view>
+      </view>
+
+      <view wx:if="{{!ended}}" class="gallery-more bt-pressable" bindtap="onLoadMore">
+        {{loadingMore ? '加载中…' : '加载更多'}}
+      </view>
+      <text wx:else class="gallery-end">没有更多了</text>
+    </block>
+  </block>
+
+  <!-- ===== 我的预设（本机） ===== -->
+  <block wx:else>
+    <view wx:if="{{!mine.length}}" class="gallery-empty">
+      <text class="gallery-empty__title">本机还没有预设</text>
+      <text class="gallery-empty__hint">在设备页长按舞台，或在引脚页点「预设」，即可把当前配置存下来</text>
+    </view>
+
+    <view wx:for="{{mine}}" wx:key="id" class="pcard gallery-card">
+      <view class="pcard__head bt-pressable" data-id="{{item.id}}" data-kind="mine" bindtap="onToggleItem">
+        <view class="pcard__title-wrap">
+          <text class="pcard__title">{{item.name}}</text>
+          <text class="pcard__meta">{{item.published ? '已发布 · ' : ''}}{{item.scopeLabel}} · {{item.summary}}</text>
+        </view>
+        <view class="pcard__caret {{expandedId === 'm:' + item.id ? 'pcard__caret--open' : ''}}"></view>
+      </view>
+      <view class="pcard__body {{expandedId === 'm:' + item.id ? 'pcard__body--open' : ''}}">
+        <view class="pcard__body-inner">
+          <block wx:if="{{item.rows}}">
+            <text wx:if="{{item.description}}" class="pcard__desc">{{item.description}}</text>
+            <view class="pcard__tree">
+              <view
+                wx:for="{{item.rows}}"
+                wx:key="id"
+                wx:for-item="row"
+                class="ptree__row ptree__row--{{row.level}} {{row.muted ? 'ptree__row--muted' : ''}} {{row.foldable ? 'ptree__row--foldable' : ''}}"
+                data-id="{{row.id}}"
+                data-preset="{{item.id}}"
+                bindtap="onToggleBranch"
+              >
+                <view wx:if="{{row.foldable}}" class="ptree__caret {{row.open ? 'ptree__caret--open' : ''}}"></view>
+                <view wx:else class="ptree__dot"></view>
+                <text class="ptree__text">{{row.text}}</text>
+              </view>
+            </view>
+            <view class="pcard__actions">
+              <view class="pcard__btns">
+                <text class="pcard__del" data-id="{{item.id}}" bindtap="onDeleteMine">删除</text>
+                <text class="pcard__plain" data-id="{{item.id}}" bindtap="onDuplicate">复制</text>
+                <text
+                  wx:if="{{!item.published}}"
+                  class="pcard__apply"
+                  data-id="{{item.id}}"
+                  bindtap="onPublish"
+                >{{busyId === item.id ? '发布中…' : '发布到广场'}}</text>
+              </view>
+            </view>
+          </block>
+        </view>
+      </view>
+    </view>
+  </block>
+
+</view>

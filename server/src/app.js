@@ -20,6 +20,7 @@ const { installAuthRoutes } = require('./routes/auth')
 const { installDeviceRoutes } = require('./routes/devices')
 const { installAdminRoutes } = require('./routes/admin')
 const { installTelemetryRoutes } = require('./routes/telemetry')
+const { installPresetRoutes } = require('./routes/presets')
 
 // 通用请求限流：每 IP 每分钟 300 次（正常操作远低于此，只为挡住脚本刷接口）。
 // 每个 app 实例一份：模块级单例会让多实例（测试/多进程）共用计数互相误伤。
@@ -49,6 +50,8 @@ function createApp(overrides) {
     db,
     cfg,
     log,
+    // 内容安全检测用的 fetch 注入点（测试替换，线上走全局 fetch）。
+    fetch: cfg.fetch,
     // 会话解析集中一处：路由里只拿 session 或 null。
     sessionOf(req) {
       const header = req.get('authorization') || ''
@@ -70,6 +73,7 @@ function createApp(overrides) {
   installAuthRoutes(api, ctx)
   installDeviceRoutes(api, ctx)
   installTelemetryRoutes(api, ctx)
+  installPresetRoutes(api, ctx)
   installAdminRoutes(api, ctx)
 
   app.use('/api', api)

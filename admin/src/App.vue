@@ -11,6 +11,7 @@ import DiagnosticsView from './views/DiagnosticsView.vue'
 import UsersView from './views/UsersView.vue'
 import DevicesView from './views/DevicesView.vue'
 import AuditView from './views/AuditView.vue'
+import PresetsView from './views/PresetsView.vue'
 
 const PAGES = [
   { key: 'overview', label: '概览' },
@@ -18,6 +19,7 @@ const PAGES = [
   { key: 'diagnostics', label: '诊断' },
   { key: 'users', label: '用户' },
   { key: 'devices', label: '设备' },
+  { key: 'presets', label: '预设' },
   { key: 'audit', label: '审计日志' },
 ]
 
@@ -111,6 +113,7 @@ onMounted(boot)
       <DiagnosticsView v-else-if="active === 'diagnostics'" />
       <UsersView v-else-if="active === 'users'" @show-devices="gotoDevicesOf" />
       <DevicesView v-else-if="active === 'devices'" :initial-user-id="devicesFilter" />
+      <PresetsView v-else-if="active === 'presets'" />
       <AuditView v-else-if="active === 'audit'" />
     </main>
   </div>

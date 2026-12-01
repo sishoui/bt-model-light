@@ -35,6 +35,10 @@ const config = {
   avatarMaxBytes: int('AVATAR_MAX_BYTES', 200 * 1024),
   // 日志级别：debug|info|warn|error。
   logLevel: str('LOG_LEVEL', 'info'),
+  // 预设广场开关（ADR-0038 §9）：资质过审前默认关。
+  // 关 = 提交被拒（403 GALLERY_CLOSED）且小程序不展示广场入口；
+  // 已存在的公开预设仍可读（分享链接不失效）。
+  presetGallery: str('PRESET_GALLERY', '0'),
 }
 
 // 测试可覆写（node --test 里用临时 DB 与固定凭据）。
