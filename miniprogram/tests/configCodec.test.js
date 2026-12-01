@@ -13,7 +13,7 @@
 
 'use strict'
 
-const { encodeConfigBlob, decodeConfigBlob, validateConfig, CONFIG_BLOB_OVERHEAD } = require('../utils/configCodec')
+const { encodeConfigBlob, decodeConfigBlob, validateConfig, CONFIG_BLOB_OVERHEAD, CONFIG_VERSION, PIN_TYPE } = require('../utils/configCodec')
 const { crc16Ccitt } = require('../utils/frameParser')
 const { ERR, EFF, EFFECT_PARAMS } = require('../utils/protocol_gen')
 
@@ -21,7 +21,7 @@ const { ERR, EFF, EFFECT_PARAMS } = require('../utils/protocol_gen')
 // （power=false 的编码见下方"灯带开关"用例）。
 function minimalConfig() {
   return {
-    version: 1,
+    version: CONFIG_VERSION,
     pins: [
       {
         pin: 0,
@@ -60,27 +60,31 @@ function fixCrc(bytes) {
 describe('configCodec（T7）', () => {
   test('编码：头部 + body 字节与 frame-spec 手算一致', () => {
     const bytes = encodeConfigBlob(minimalConfig())
-    // 头部：magic "BTLC"(42 54 4C 43) + version(1) + flags(0) + body_len(22 LE)
-    expect(Array.from(bytes.slice(0, 8))).toEqual([0x42, 0x54, 0x4c, 0x43, 1, 0, 22, 0])
-    // body(22B)：pin0 组 + 7 个空引脚
-    expect(Array.from(bytes.slice(8, 8 + 22))).toEqual([
+    // 头部：magic "BTLC"(42 54 4C 43) + version(2) + flags(0) + body_len(30 LE)
+    expect(Array.from(bytes.slice(0, 8))).toEqual([0x42, 0x54, 0x4c, 0x43, 2, 0, 30, 0])
+    // body(30B)：pin0 组(16B) + 7 个空引脚(各 2B)
+    expect(Array.from(bytes.slice(8, 8 + 30))).toEqual([
+      0x00, // pin0 type = 灯带（配置里无 type 字段 → 默认灯带）
       0x01, // pin0 group_count = 1
       0x00, 0x09, 0x01, // led_start=0, led_end=9, step_count=1
       0x05, 0x00, 0x00, 0x01, 0x01, // duration=5 LE, transition=0, loop=1, layer_count=1
       0x01, 0x04, 0x12, 0x34, 0x56, 0xc8, // effect=1, param_len=4, R,G,B, brightness=200
-      0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, // pin1..7 group_count=0
+      0x00, 0x00, // pin1..7：type=灯带 + group_count=0
+      0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
     ])
-    // 总长 = 10(overhead) + 22(body)，末尾 2 字节 CRC
-    expect(bytes.length).toBe(CONFIG_BLOB_OVERHEAD + 22)
+    // 总长 = 10(overhead) + 30(body)，末尾 2 字节 CRC
+    expect(bytes.length).toBe(CONFIG_BLOB_OVERHEAD + 30)
   })
 
   test('灯带开关关闭（power=false，ADR-0028）：该引脚不下发灯组，固件侧即清空灯带', () => {
     const cfg = minimalConfig()
     cfg.pins[0].power = false
     const bytes = encodeConfigBlob(cfg)
-    // body 只剩 8 个引脚的 group_count 字节，pin0 也是 0（灯组不下发）。
-    expect(Array.from(bytes.slice(8, 8 + 8))).toEqual([0, 0, 0, 0, 0, 0, 0, 0])
-    expect(bytes.length).toBe(CONFIG_BLOB_OVERHEAD + 8)
+    // body 只剩 8 个引脚的 (type, group_count) 字节，pin0 的 group_count 也是 0。
+    expect(Array.from(bytes.slice(8, 8 + 16))).toEqual([
+      0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    ])
+    expect(bytes.length).toBe(CONFIG_BLOB_OVERHEAD + 16)
     // 无灯组的引脚不进解码模型（固件 config_decode 同语义）→ 该灯带无内容可渲染。
     expect(decodeConfigBlob(bytes).pins).toEqual([])
   })
@@ -104,7 +108,7 @@ describe('configCodec（T7）', () => {
   test('往返：encode → decode 保留全部字段', () => {
     const cfg = minimalConfig()
     const decoded = decodeConfigBlob(encodeConfigBlob(cfg))
-    expect(decoded.version).toBe(1)
+    expect(decoded.version).toBe(CONFIG_VERSION)
     expect(decoded.pins).toHaveLength(1)
     const p = decoded.pins[0]
     expect(p.pin).toBe(0)
@@ -131,7 +135,7 @@ describe('configCodec（T7）', () => {
         else params[p.name] = 7
       }
       const cfg = {
-        version: 1,
+        version: CONFIG_VERSION,
         pins: [
           {
             pin: 3, // 非 0 引脚：验证按 pin 索引定位
@@ -182,7 +186,7 @@ describe('configCodec（T7）', () => {
 
   test('未知灯效（CRC 修正后）→ 解码报参数非法', () => {
     const bytes = encodeConfigBlob(minimalConfig())
-    bytes[17] = 0x7f // 首图层 effect_id 偏移（见 golden 布局）
+    bytes[18] = 0x7f // 首图层 effect_id 偏移（type 使 body 整体后移 1 字节）
     fixCrc(bytes)
     let err = null
     try {
@@ -196,7 +200,7 @@ describe('configCodec（T7）', () => {
 
   test('param_len 与 schema 不符（CRC 修正后）→ 解码报参数非法', () => {
     const bytes = encodeConfigBlob(minimalConfig())
-    bytes[18] = 0x03 // param_len 偏移；SOLID 应为 4
+    bytes[19] = 0x03 // param_len 偏移；SOLID 应为 4
     fixCrc(bytes)
     let err = null
     try {
@@ -281,5 +285,88 @@ describe('configCodec（T7）', () => {
     const dup = JSON.parse(JSON.stringify(c.pins[0]))
     c.pins.push(dup) // 两个 pin 0
     expect(validateConfig(c).code).toBe(ERR.INVALID_PARAMETER)
+  })
+})
+
+describe('configCodec 引脚类型（配置 v2，ADR-0039）', () => {
+  // 灯带/模块线两种类型：默认灯带，显式选模块线时往返不丢。
+  test('type 字段往返：灯带 ↔ 模块线，逐引脚独立', () => {
+    const cfg = minimalConfig()
+    cfg.pins.push({ pin: 5, type: PIN_TYPE.MODULE, power: true, groups: [] })
+    const decoded = decodeConfigBlob(encodeConfigBlob(cfg))
+    expect(decoded.version).toBe(2)
+    const byPin = (p) => decoded.pins.find((x) => x.pin === p)
+    expect(byPin(0).type).toBe(PIN_TYPE.STRIP)
+    expect(byPin(5).type).toBe(PIN_TYPE.MODULE)
+  })
+
+  test('未写 type 的老配置按灯带编码（不因缺字段被判非法）', () => {
+    const cfg = minimalConfig()
+    delete cfg.pins[0].type
+    expect(validateConfig(cfg)).toBeNull()
+    expect(decodeConfigBlob(encodeConfigBlob(cfg)).pins[0].type).toBe(PIN_TYPE.STRIP)
+  })
+
+  // 切换类型不丢配置（#47 的语义基础，同 power=false）：模块线引脚在 Storage
+  // 保留原灯组，编码时恒发 group_count=0；wire 上永远不出现"模块却带灯组"。
+  test('模块线引脚在 Storage 保留灯组：wire 上 group_count=0，切回灯带即恢复', () => {
+    const cfg = minimalConfig()
+    cfg.pins[0].type = PIN_TYPE.MODULE // 原灯组仍在 Storage
+    expect(validateConfig(cfg)).toBeNull()
+    const bytes = encodeConfigBlob(cfg)
+    expect(Array.from(bytes.slice(8, 10))).toEqual([PIN_TYPE.MODULE, 0])
+    expect(bytes.length).toBe(CONFIG_BLOB_OVERHEAD + 16)
+    // 切回灯带：同一份 Storage 配置重新带上原灯组。
+    cfg.pins[0].type = PIN_TYPE.STRIP
+    const restored = decodeConfigBlob(encodeConfigBlob(cfg))
+    expect(restored.pins[0].type).toBe(PIN_TYPE.STRIP)
+    expect(restored.pins[0].groups[0].ledEnd).toBe(9)
+  })
+
+  test('未知类型值 → 参数非法', () => {
+    const cfg = minimalConfig()
+    cfg.pins[0].type = 2
+    expect(validateConfig(cfg).code).toBe(ERR.INVALID_PARAMETER)
+    expect(() => encodeConfigBlob(cfg)).toThrow()
+  })
+
+  test('未知类型值（CRC 修正后）→ 解码报参数非法', () => {
+    const bytes = encodeConfigBlob(minimalConfig())
+    bytes[8] = 2 // pin0 type 字节
+    fixCrc(bytes)
+    expect(() => decodeConfigBlob(bytes)).toThrow()
+    try {
+      decodeConfigBlob(bytes)
+    } catch (e) {
+      expect(e.code).toBe(ERR.INVALID_PARAMETER)
+    }
+  })
+
+  test('模块线引脚带灯组的 blob（CRC 修正后）→ 解码报参数非法', () => {
+    const bytes = encodeConfigBlob(minimalConfig())
+    bytes[8] = PIN_TYPE.MODULE // type 改成模块，group_count 仍为 1
+    fixCrc(bytes)
+    try {
+      decodeConfigBlob(bytes)
+    } catch (e) {
+      expect(e.code).toBe(ERR.INVALID_PARAMETER)
+      return
+    }
+    throw new Error('应当拒绝"模块线却带灯组"的配置')
+  })
+
+  // 配置结构版本升到 2 后，v1 blob 的 body 布局与 v2 差一个 type 字节：
+  // 按 v2 读会把整份配置错位一格，所以必须按版本拒绝（固件同口径回退默认）。
+  test('v1 blob（CRC 有效）→ 解码报版本不符', () => {
+    const bytes = encodeConfigBlob(minimalConfig())
+    bytes[4] = 1
+    fixCrc(bytes)
+    try {
+      decodeConfigBlob(bytes)
+    } catch (e) {
+      expect(e.code).toBe(ERR.INVALID_PARAMETER)
+      return
+    }
+    throw new Error('应当拒绝 v1 配置 blob')
   })
 })

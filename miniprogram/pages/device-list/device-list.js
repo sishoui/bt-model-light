@@ -17,6 +17,7 @@ const { friendlyMessage, logError } = require('../../utils/errorHandler')
 const charts = require('../../utils/chartHelpers')
 const cloudSync = require('../../utils/cloudSync')
 const telemetry = require('../../utils/telemetry')
+const { CONFIG_VERSION } = require('../../utils/configCodec')
 
 // RSSI 曲线采样上限：每个扫描结果设备保留最近 40 次上报（约 40 个点够看趋势）。
 const RSSI_SAMPLES_MAX = 40
@@ -31,7 +32,7 @@ function ensureSimDefaultConfig(savedDevice) {
   const existing = getDeviceConfig(deviceId)
   if (existing && Array.isArray(existing.pins) && existing.pins.length) return // 已有配置不覆盖
   const config = {
-    version: 1,
+    version: CONFIG_VERSION,
     pins: [
       {
         pin: 0,

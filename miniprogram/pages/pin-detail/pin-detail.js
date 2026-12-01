@@ -860,7 +860,7 @@ Page({
     const pins = (base && Array.isArray(base.pins) ? base.pins : []).filter((p) => p && p.pin !== this.data.pin)
     pins.push(pinConfig)
     pins.sort((a, b) => a.pin - b.pin)
-    const config = { version: 1, pins }
+    const config = { version: CONFIG_VERSION, pins }
 
     const verr = validateConfig(config)
     if (verr) return

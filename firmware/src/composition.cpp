@@ -149,6 +149,9 @@ void composition_render_pin(uint8_t pin, uint16_t led_cnt,
                             const group_playback_t pb_pin[GROUPS_PER_PIN_MAX],
                             uint32_t pin_ticks[GROUPS_PER_PIN_MAX]) {
     if (pin >= PIN_COUNT || !c) return;
+    // 模块线引脚不驱动灯带：它的输出由模块链路负责（ADR-0039），这里连
+    // 清零都不做——那条线在物理上是 UART TX，不是 WS2812 数据线。
+    if (c->pins[pin].type != CONFIG_PIN_STRIP) return;
     // Default: black the whole strip so uncovered LEDs are dark.
     for (uint16_t i = 0; i < led_cnt && i < LEDS_PER_PIN_MAX; i++) {
         ledSetPixel(pin, i, (Rgb){0,0,0});
@@ -197,6 +200,9 @@ uint8_t composition_render_all(const device_config_t *c,
     uint8_t touched = 0;
     for (uint8_t pin = 0; pin < PIN_COUNT; pin++) {
         const config_pin_t *p = &c->pins[pin];
+        // 模块线引脚整块跳过：不推进灯组时钟、不渲染、不计入 touched。
+        // 它的换步与输出由模块链路负责（ADR-0039），灯带侧没有任何东西可推。
+        if (p->type != CONFIG_PIN_STRIP) continue;
         // Advance each group's step clock for this pin.
         uint32_t pin_ticks[GROUPS_PER_PIN_MAX] = {0};
         for (uint8_t gi = 0; gi < p->group_count && gi < GROUPS_PER_PIN_MAX; gi++) {

@@ -47,6 +47,7 @@ void config_load_factory_default(device_config_t *c) {
     config_init_empty(c);
     for (uint8_t pin = 0; pin < PIN_COUNT; pin++) {
         config_pin_t *p = &c->pins[pin];
+        p->type = CONFIG_PIN_STRIP;
         p->group_count = 1;
         config_group_t *g = &p->groups[0];
         g->led_start = 0;
@@ -82,6 +83,14 @@ uint8_t config_validate(const device_config_t *c) {
 
     for (uint8_t pin = 0; pin < PIN_COUNT; pin++) {
         const config_pin_t *p = &c->pins[pin];
+        if (p->type != CONFIG_PIN_STRIP && p->type != CONFIG_PIN_MODULE) {
+            return ERR_INVALID_PARAMETER;
+        }
+        // 模块引脚的通道配置走 WRITE_MODULE_CONFIG，主 blob 里带灯组就是
+        // 自相矛盾：既不能渲染灯珠，也不能悄悄丢掉用户那份配置。
+        if (p->type == CONFIG_PIN_MODULE && p->group_count != 0) {
+            return ERR_INVALID_PARAMETER;
+        }
         if (p->group_count > GROUPS_PER_PIN_MAX) return ERR_CONFIG_LIMIT_EXCEEDED;
         for (uint8_t gi = 0; gi < p->group_count; gi++) {
             const config_group_t *g = &p->groups[gi];
@@ -155,7 +164,7 @@ size_t config_encode(const device_config_t *c, uint8_t *out, size_t cap,
     // First pass: compute body length.
     size_t body_len = 0;
     for (uint8_t pin = 0; pin < PIN_COUNT; pin++) {
-        body_len += 1; // group_count
+        body_len += 2; // type + group_count
         const config_pin_t *p = &c->pins[pin];
         for (uint8_t gi = 0; gi < p->group_count; gi++) {
             const config_group_t *g = &p->groups[gi];
@@ -191,6 +200,7 @@ size_t config_encode(const device_config_t *c, uint8_t *out, size_t cap,
 
     for (uint8_t pin = 0; pin < PIN_COUNT; pin++) {
         const config_pin_t *p = &c->pins[pin];
+        put_u8(out, cap, &off, p->type);
         put_u8(out, cap, &off, p->group_count);
         for (uint8_t gi = 0; gi < p->group_count; gi++) {
             const config_group_t *g = &p->groups[gi];
@@ -256,10 +266,17 @@ uint8_t config_decode(const uint8_t *in, size_t in_len, device_config_t *out) {
     size_t off = 8;
     size_t body_end = 8 + body_len;
     for (uint8_t pin = 0; pin < PIN_COUNT; pin++) {
-        if (off >= body_end) return ERR_INTERNAL_ERROR;
+        if (off + 2 > body_end) return ERR_INTERNAL_ERROR;
         config_pin_t *p = &out->pins[pin];
+        p->type = get_u8(in, &off);
+        if (p->type != CONFIG_PIN_STRIP && p->type != CONFIG_PIN_MODULE) {
+            return ERR_INVALID_PARAMETER;
+        }
         p->group_count = get_u8(in, &off);
         if (p->group_count > GROUPS_PER_PIN_MAX) return ERR_CONFIG_LIMIT_EXCEEDED;
+        if (p->type == CONFIG_PIN_MODULE && p->group_count != 0) {
+            return ERR_INVALID_PARAMETER;
+        }
         for (uint8_t gi = 0; gi < p->group_count; gi++) {
             if (off + 3 > body_end) return ERR_INTERNAL_ERROR;
             config_group_t *g = &p->groups[gi];

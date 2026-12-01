@@ -5,15 +5,17 @@
 // 布局见 protocol/frame-spec.md "配置负载"：
 //
 //   magic(4 "BTLC") + version(1) + flags(1) + body_len(2 LE) + body + crc16(2 LE)
-//   body = 8 个引脚块：group_count(1) + 灯组…
+//   body = 8 个引脚块：type(1) + group_count(1) + 灯组…
 //   灯组 = led_start(1) + led_end(1) + step_count(1) + 步骤…
 //   步骤 = duration(2 LE) + transition(1) + loop_mode(1) + layer_count(1) + 图层…
 //   图层 = effect_id(1) + param_len(1) + params(param_len)
 //
 // 配置对象（Storage 真相源 / 页面模型）在 wire 字段之外还带 UI 元数据
 // （pin.name / pin.configured / group.name），编码时忽略。
-// 例外：pin.power（灯带开关，ADR-0028）为 false 时该引脚不下发灯组
+// 例外 1：pin.power（灯带开关，ADR-0028）为 false 时该引脚不下发灯组
 // （group_count=0），固件侧即"无灯组"→ 清空该灯带；Storage 里灯组配置完整保留。
+// 例外 2：pin.type（引脚类型，ADR-0039）决定该引脚接的是灯带还是外设模块线；
+// 模块线引脚下发时 group_count 恒为 0，灯组配置同样保留在 Storage。
 //
 // 仅依赖 ES2017+ 标准 API 与 protocol_gen / frameParser（均不依赖 wx），
 // Jest 与小程序运行时双端可用（同 frameParser.js 约束）。
@@ -23,11 +25,15 @@
 const { crc16Ccitt } = require('./frameParser')
 const { EFF, EFFECT_PARAMS, ERR, LIMITS, FRAME } = require('./protocol_gen')
 
-const CONFIG_VERSION = 1
+const CONFIG_VERSION = 2
 const CONFIG_MAGIC_LE = 0x434c5442 // "BTLC" 小端
-const CONFIG_BLOB_OVERHEAD = 10 // magic4+ver1+flags1+body_len2+crc2
+const CONFIG_BLOB_OVERHEAD = 10 // magic4 + 版本1 + flags1 + body_len2 + crc2
 const CONFIG_BODY_MAX = FRAME.lenMax - CONFIG_BLOB_OVERHEAD // 固件 CONFIG_BODY_MAX
 const PIN_COUNT = LIMITS.pinCount // 8
+
+// 引脚类型（ADR-0039）：灯带渲染灯珠，模块线把配置转发给子 MCU。
+// 与固件 config.h 的 CONFIG_PIN_* 同值；wire 上是每引脚块的首字节。
+const PIN_TYPE = { STRIP: 0, MODULE: 1 }
 
 // "该阶段不亮" 的 wire 替身：单层常亮纯黑（brightness 0）。固件要求 layer_count ≥ 1，
 // 两槽都空时下发这一层，渲染结果与"零图层"一致（ADR-0033）。
@@ -64,6 +70,11 @@ function validateConfig(config) {
     }
     if (seen.has(idx)) return { code: ERR.INVALID_PARAMETER, message: '引脚索引重复' }
     seen.add(idx)
+    const type = pinTypeOf(pin)
+    if (type === null) return { code: ERR.INVALID_PARAMETER, message: '引脚类型非法' }
+    // 模块线引脚在 Storage 里可以保留原灯组（切换类型不丢配置，同 power=false
+    // 的保留语义）；encode 对模块线恒发 group_count=0，所以 wire 上不会出现
+    // "模块却带灯组"。wire 层真出现该组合由 decode / 固件按 0x04 拒绝。
     const groups = Array.isArray(pin.groups) ? pin.groups : []
     if (groups.length > LIMITS.groupsPerPinMax) {
       return { code: ERR.CONFIG_LIMIT_EXCEEDED, message: `灯组数超过上限（≤${LIMITS.groupsPerPinMax}）` }
@@ -112,6 +123,13 @@ function validateConfig(config) {
     }
   }
   return null
+}
+
+// 引脚类型的归一：老配置没有该字段 → 灯带（与 power 缺省同口径，不判非法）。
+// 返回 PIN_TYPE 值，字段存在但取值未知时返回 null（调用方按非法处理）。
+function pinTypeOf(pin) {
+  if (!pin || pin.type === undefined) return PIN_TYPE.STRIP
+  return pin.type === PIN_TYPE.STRIP || pin.type === PIN_TYPE.MODULE ? pin.type : null
 }
 
 // ---- 参数块编解码（按 EFFECT_PARAMS schema 顺序拼接） ------------------------
@@ -186,11 +204,14 @@ function encodeConfigBlob(config) {
   const body = []
   for (let pin = 0; pin < PIN_COUNT; pin++) {
     const entry = srcPins.find((p) => p && p.pin === pin)
+    const type = entry ? pinTypeOf(entry) : PIN_TYPE.STRIP
     // 灯带开关关闭的引脚（power === false，ADR-0028）不下发灯组：
     // group_count=0 是固件已有的"该引脚无内容"语义，渲染时整条灯带清空。
     // 只有显式 false 才算关（老配置无该字段 → 保持"配好就亮"）。
-    const groups = entry && entry.power !== false && Array.isArray(entry.groups) ? entry.groups : []
-    body.push(groups.length & 0xff)
+    // 模块线引脚同理恒为 0：它的内容走 WRITE_MODULE_CONFIG（ADR-0039）。
+    const groups =
+      entry && type === PIN_TYPE.STRIP && entry.power !== false && Array.isArray(entry.groups) ? entry.groups : []
+    body.push(type, groups.length & 0xff)
     for (const g of groups) {
       body.push(g.ledStart & 0xff, g.ledEnd & 0xff)
       const steps = Array.isArray(g.steps) ? g.steps : []
@@ -252,9 +273,20 @@ function decodeConfigBlob(bytes) {
   let off = 8
   const bodyEnd = 8 + bodyLen
   for (let pin = 0; pin < PIN_COUNT; pin++) {
-    if (off >= bodyEnd) throw configError(ERR.INTERNAL_ERROR, 'body 提前结束')
+    if (off + 2 > bodyEnd) throw configError(ERR.INTERNAL_ERROR, '引脚头越界')
+    const type = inBytes[off++]
+    if (type !== PIN_TYPE.STRIP && type !== PIN_TYPE.MODULE) {
+      throw configError(ERR.INVALID_PARAMETER, '引脚类型非法')
+    }
     const groupCount = inBytes[off++]
     if (groupCount > LIMITS.groupsPerPinMax) throw configError(ERR.CONFIG_LIMIT_EXCEEDED, '灯组数超限')
+    if (type === PIN_TYPE.MODULE) {
+      if (groupCount !== 0) throw configError(ERR.INVALID_PARAMETER, '模块线引脚不能带灯组')
+      // 模块线引脚也是设备配置的一部分：类型要回读给小程序，不能因为
+      // 没有灯组就从模型里消失（否则用户改完断连重连会看到类型被重置）。
+      pins.push({ pin, type, groups: [] })
+      continue
+    }
     if (groupCount === 0) continue // 未配置引脚不进模型
     const groups = []
     for (let gi = 0; gi < groupCount; gi++) {
@@ -293,7 +325,7 @@ function decodeConfigBlob(bytes) {
       }
       groups.push({ ledStart, ledEnd, steps })
     }
-    pins.push({ pin, groups })
+    pins.push({ pin, type: PIN_TYPE.STRIP, groups })
   }
   if (off !== bodyEnd) throw configError(ERR.INTERNAL_ERROR, 'body 未对齐')
 
@@ -503,6 +535,7 @@ module.exports = {
   CONFIG_VERSION,
   CONFIG_MAGIC_LE,
   CONFIG_BLOB_OVERHEAD,
+  PIN_TYPE,
   PRESET_SCOPES,
   effectName,
   clampInt,

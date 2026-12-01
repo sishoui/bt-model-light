@@ -11,6 +11,7 @@ const { installWxMock } = require('./wx-mock')
 const presetApi = require('../utils/presetApi')
 const presetStore = require('../utils/presetStore')
 const apiClient = require('../utils/apiClient')
+const { CONFIG_VERSION } = require('../utils/configCodec')
 
 // 按路径注入响应：{ '/presets': {statusCode, data} }。
 function mockRequest(routes) {
@@ -126,7 +127,7 @@ describe('presetApi（广场，ADR-0038）', () => {
       name: '好',
       description: '描述',
       payload: stepPayload(),
-      schemaVersion: 1,
+      schemaVersion: CONFIG_VERSION,
       meta: { ledCount: 30 },
     })
     const calls = mockRequest({
@@ -140,7 +141,7 @@ describe('presetApi（广场，ADR-0038）', () => {
       scope: 'step',
       name: '好',
       description: '描述',
-      schemaVersion: 1,
+      schemaVersion: CONFIG_VERSION,
       meta: { ledCount: 30 },
     })
     expect(calls[0].data.payload).toEqual(stepPayload())

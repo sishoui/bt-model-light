@@ -31,10 +31,16 @@ extern "C" {
 
 // ---- constants -----------------------------------------------------------
 
-#define CONFIG_VERSION          1
+#define CONFIG_VERSION          2
 #define CONFIG_MAGIC_LE         0x434C5442u   // "BTLC" little-endian
 #define CONFIG_BLOB_OVERHEAD    10            // magic(4)+ver(1)+flags(1)+body_len(2)+crc(2)
 #define CONFIG_BODY_MAX         (FRAME_LEN_MAX - CONFIG_BLOB_OVERHEAD)
+
+// Pin types (ADR-0039). What the pin drives decides the whole per-pin body:
+// a strip renders LEDs from this blob, a module link carries its own channel
+// config over WRITE_MODULE_CONFIG and must have no groups here.
+#define CONFIG_PIN_STRIP        0
+#define CONFIG_PIN_MODULE       1
 
 // Step transition modes (ADR-0021).
 #define CONFIG_TRANSITION_NONE    0
@@ -76,9 +82,10 @@ typedef struct {
     config_step_t steps[STEPS_PER_GROUP_MAX];
 } config_group_t;
 
-// One pin: 0..5 groups.
+// One pin: a type byte, then 0..5 groups.
 typedef struct {
-    uint8_t group_count;                     // 0..GROUPS_PER_PIN_MAX
+    uint8_t type;                            // CONFIG_PIN_STRIP / CONFIG_PIN_MODULE
+    uint8_t group_count;                     // 0..GROUPS_PER_PIN_MAX; 0 when type = module
     config_group_t groups[GROUPS_PER_PIN_MAX];
 } config_pin_t;
 

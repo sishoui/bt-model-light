@@ -21,6 +21,7 @@ const {
 } = require('../utils/deviceStore')
 const presetStore = require('../utils/presetStore')
 const { EFF } = require('../utils/protocol_gen')
+const { CONFIG_VERSION } = require('../utils/configCodec')
 
 const PIN_DETAIL = '../pages/pin-detail/pin-detail'
 const HOME = '../pages/home/home'
@@ -36,7 +37,7 @@ function setup(deviceId) {
 // 一份两灯组的引脚配置（Storage 模型）。
 function twoGroupConfig() {
   return {
-    version: 1,
+    version: CONFIG_VERSION,
     pins: [
       {
         pin: 0,
@@ -154,7 +155,7 @@ describe('引脚页预设：存（五级入口抓的载荷）', () => {
     expect(list.length).toBe(1)
     expect(list[0].name).toBe('门厅方案')
     expect(list[0].description).toBe('常用')
-    expect(list[0].schemaVersion).toBe(1)
+    expect(list[0].schemaVersion).toBe(CONFIG_VERSION)
     expect(list[0].meta.ledCount).toBe(100)
   })
 

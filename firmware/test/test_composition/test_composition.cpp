@@ -350,6 +350,51 @@ void test_render_all_empty_config(void) {
     TEST_ASSERT_EQUAL_UINT8(0, touched);
 }
 
+// ---- pin type gates strip rendering (config v2, ADR-0039) -----------------
+//
+// A module pin owns no light groups, so it must not light its strip and must
+// not be counted as a touched pin. The renderer must not even clear it: that
+// pin is a UART TX line in this mode, and driving WS2812 timing on it would
+// put garbage on the module link.
+
+void test_module_pin_not_rendered(void) {
+    device_config_t c;
+    build_group(&c, 1, CONFIG_LOOP_LOOP, 1); // pin 0: SOLID red on LEDs 0..3
+    c.pins[0].groups[0].steps[0].layers[0].params[0] = 255; // red, brightness 255
+    // Pin 0 becomes a module pin: strip content goes away with the type.
+    c.pins[0].type = CONFIG_PIN_MODULE;
+    c.pins[0].group_count = 0;
+
+    group_playback_t pb[PIN_COUNT][GROUPS_PER_PIN_MAX];
+    composition_init(&c, pb);
+    ledTestReset();
+    uint8_t touched = composition_render_all(&c, pb, 1);
+
+    TEST_ASSERT_EQUAL_UINT8(0, touched);
+    Rgb px;
+    // Not a single pixel written — not even a black clear.
+    TEST_ASSERT_FALSE(ledTestGetPixel(0, 0, &px));
+}
+
+// Guard the other direction: the same group on a strip pin does light up, so
+// the assertion above is about the type, not about the fixture being inert.
+void test_strip_pin_renders_same_group(void) {
+    device_config_t c;
+    build_group(&c, 1, CONFIG_LOOP_LOOP, 1);
+    c.pins[0].groups[0].steps[0].layers[0].params[0] = 255;
+    c.pins[0].type = CONFIG_PIN_STRIP;
+
+    group_playback_t pb[PIN_COUNT][GROUPS_PER_PIN_MAX];
+    composition_init(&c, pb);
+    ledTestReset();
+    uint8_t touched = composition_render_all(&c, pb, 1);
+
+    TEST_ASSERT_EQUAL_UINT8(1, touched);
+    Rgb px;
+    TEST_ASSERT_TRUE(ledTestGetPixel(0, 0, &px));
+    TEST_ASSERT_EQUAL_UINT8(255, px.r);
+}
+
 // ---- main ----------------------------------------------------------------
 
 int main(int argc, char **argv) {
@@ -365,5 +410,7 @@ int main(int argc, char **argv) {
     RUN_TEST(test_second_group_anim_local_coords);
     RUN_TEST(test_render_all_touched_count);
     RUN_TEST(test_render_all_empty_config);
+    RUN_TEST(test_module_pin_not_rendered);
+    RUN_TEST(test_strip_pin_renders_same_group);
     return UNITY_END();
 }

@@ -388,7 +388,7 @@ Page({
     const idx = pins.findIndex((p) => p && p.pin === pin)
     if (idx < 0) return // 未配置引脚没有开关（WXML 已用 configured 过滤），兜底忽略
     pins[idx] = Object.assign({}, pins[idx], { power })
-    const config = { version: (base && base.version) || 1, pins }
+    const config = { version: (base && base.version) || CONFIG_VERSION, pins }
 
     // 与 pin-detail._markDirty 同口径：校验不过就不落盘（下发链路同样会编码失败）。
     const verr = validateConfig(config)
@@ -885,7 +885,7 @@ Page({
       pins[idx] = Object.assign({}, pins[idx], { name, img })
     }
     pins.sort((a, b) => a.pin - b.pin)
-    saveDeviceConfig(currentId, { version: (base && base.version) || 1, pins })
+    saveDeviceConfig(currentId, { version: (base && base.version) || CONFIG_VERSION, pins })
     this._refresh()
   },
 

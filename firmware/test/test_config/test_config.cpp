@@ -23,6 +23,13 @@
 extern "C" void setUp(void) {}
 extern "C" void tearDown(void) {}
 
+// Recompute the trailing CRC after a test patches a byte (mirrors config_encode).
+static void fix_crc(uint8_t *buf, size_t total) {
+    uint16_t crc = crc16_ccitt(buf, total - 2);
+    buf[total - 2] = (uint8_t)(crc & 0xFF);
+    buf[total - 1] = (uint8_t)((crc >> 8) & 0xFF);
+}
+
 // Build a minimal valid config: one pin, one group, one step, one SOLID layer.
 static void build_minimal(device_config_t *c) {
     config_init_empty(c);
@@ -102,6 +109,107 @@ void test_minimal_roundtrip(void) {
     TEST_ASSERT_EQUAL_UINT8(200, d.pins[0].groups[0].steps[0].layers[0].params[3]);
 }
 
+// ---- pin type (config v2, ADR-0039) --------------------------------------
+
+// Every pin block starts with a type byte. A plain strip config decodes with
+// every pin typed "strip" — the encoder must not leave the field implicit.
+void test_pin_type_defaults_to_strip(void) {
+    device_config_t c, d;
+    build_minimal(&c);
+    TEST_ASSERT_EQUAL_UINT8(CONFIG_PIN_STRIP, c.pins[0].type);
+    uint8_t buf[FRAME_LEN_MAX];
+    uint8_t err = 0;
+    size_t n = config_encode(&c, buf, sizeof(buf), &err);
+    TEST_ASSERT_TRUE(n > 0);
+    TEST_ASSERT_EQUAL_UINT8(0, config_decode(buf, n, &d));
+    for (uint8_t pin = 0; pin < PIN_COUNT; pin++) {
+        TEST_ASSERT_EQUAL_UINT8(CONFIG_PIN_STRIP, d.pins[pin].type);
+    }
+}
+
+// encode -> decode keeps a module pin's type. Module pins carry no groups;
+// the type is what the renderer uses to skip the strip.
+void test_pin_type_module_roundtrip(void) {
+    device_config_t c, d;
+    build_minimal(&c);
+    c.pins[3].type = CONFIG_PIN_MODULE;
+    c.pins[3].group_count = 0;
+    uint8_t buf[FRAME_LEN_MAX];
+    uint8_t err = 0;
+    size_t n = config_encode(&c, buf, sizeof(buf), &err);
+    TEST_ASSERT_TRUE(n > 0);
+    TEST_ASSERT_EQUAL_UINT8(0, err);
+    TEST_ASSERT_EQUAL_UINT8(0, config_decode(buf, n, &d));
+    TEST_ASSERT_EQUAL_UINT8(CONFIG_PIN_MODULE, d.pins[3].type);
+    TEST_ASSERT_EQUAL_UINT8(0, d.pins[3].group_count);
+    // Neighbouring pins keep their own type: the field is per pin, not global.
+    TEST_ASSERT_EQUAL_UINT8(CONFIG_PIN_STRIP, d.pins[0].type);
+    TEST_ASSERT_EQUAL_UINT8(1, d.pins[0].group_count);
+}
+
+// "Module pin that still carries light groups" is a contradictory config:
+// reject it instead of silently rendering half of it.
+void test_module_pin_with_groups_rejected(void) {
+    device_config_t c;
+    build_minimal(&c);
+    c.pins[0].type = CONFIG_PIN_MODULE; // groups[0] still present
+    TEST_ASSERT_EQUAL_UINT8(ERR_INVALID_PARAMETER, config_validate(&c));
+    uint8_t buf[FRAME_LEN_MAX];
+    uint8_t err = 0;
+    size_t n = config_encode(&c, buf, sizeof(buf), &err);
+    TEST_ASSERT_EQUAL_size_t(0, n);          // not persisted
+    TEST_ASSERT_EQUAL_UINT8(ERR_INVALID_PARAMETER, err);
+}
+
+// Same contradiction arriving over the wire: the decoder refuses it too, so a
+// hand-crafted (CRC-valid) blob can't sneak past validation.
+void test_module_pin_with_groups_wire_rejected(void) {
+    device_config_t c;
+    build_minimal(&c);
+    uint8_t buf[FRAME_LEN_MAX];
+    uint8_t err = 0;
+    size_t n = config_encode(&c, buf, sizeof(buf), &err);
+    TEST_ASSERT_TRUE(n > 0);
+    buf[8] = CONFIG_PIN_MODULE; // pin 0 type byte, groups follow
+    fix_crc(buf, n);
+    device_config_t d;
+    TEST_ASSERT_EQUAL_UINT8(ERR_INVALID_PARAMETER, config_decode(buf, n, &d));
+}
+
+// Unknown type values are meaningless; reject rather than coerce.
+void test_unknown_pin_type_rejected(void) {
+    device_config_t c;
+    build_minimal(&c);
+    c.pins[0].type = 2;
+    TEST_ASSERT_EQUAL_UINT8(ERR_INVALID_PARAMETER, config_validate(&c));
+
+    build_minimal(&c);
+    uint8_t buf[FRAME_LEN_MAX];
+    uint8_t err = 0;
+    size_t n = config_encode(&c, buf, sizeof(buf), &err);
+    TEST_ASSERT_TRUE(n > 0);
+    buf[8] = 2;
+    fix_crc(buf, n);
+    device_config_t d;
+    TEST_ASSERT_EQUAL_UINT8(ERR_INVALID_PARAMETER, config_decode(buf, n, &d));
+}
+
+// A version-1 blob (pre-type) must be rejected even with a valid CRC: the
+// on-device config from the previous firmware has a different body layout,
+// and reading it as v2 would shift every field by one byte.
+void test_version_1_blob_rejected(void) {
+    device_config_t c;
+    build_minimal(&c);
+    uint8_t buf[FRAME_LEN_MAX];
+    uint8_t err = 0;
+    size_t n = config_encode(&c, buf, sizeof(buf), &err);
+    TEST_ASSERT_TRUE(n > 0);
+    buf[4] = 1; // config v1
+    fix_crc(buf, n);
+    device_config_t d;
+    TEST_ASSERT_EQUAL_UINT8(ERR_INVALID_PARAMETER, config_decode(buf, n, &d));
+}
+
 // ---- corruption detection ------------------------------------------------
 
 void test_crc_error_on_body_flip(void) {
@@ -167,8 +275,8 @@ void test_all_pins_off_blob_roundtrip(void) {
     uint8_t buf[64];
     uint8_t err = 0;
     size_t n = config_encode(&c, buf, sizeof(buf), &err);
-    // body = 8 个引脚各自的 group_count 字节（都为 0）。
-    TEST_ASSERT_EQUAL_size_t(CONFIG_BLOB_OVERHEAD + PIN_COUNT, n);
+    // body = 8 个引脚各自的 (type, group_count) 字节（group_count 都为 0）。
+    TEST_ASSERT_EQUAL_size_t(CONFIG_BLOB_OVERHEAD + PIN_COUNT * 2, n);
     device_config_t d;
     TEST_ASSERT_EQUAL_UINT8(0, config_decode(buf, n, &d));
     for (uint8_t pin = 0; pin < PIN_COUNT; pin++) {
@@ -374,6 +482,12 @@ int main(int argc, char **argv) {
     RUN_TEST(test_truncated_blob);
     RUN_TEST(test_empty_blob);
     RUN_TEST(test_all_pins_off_blob_roundtrip);
+    RUN_TEST(test_pin_type_defaults_to_strip);
+    RUN_TEST(test_pin_type_module_roundtrip);
+    RUN_TEST(test_module_pin_with_groups_rejected);
+    RUN_TEST(test_module_pin_with_groups_wire_rejected);
+    RUN_TEST(test_unknown_pin_type_rejected);
+    RUN_TEST(test_version_1_blob_rejected);
     RUN_TEST(test_validate_led_end_lt_start);
     RUN_TEST(test_validate_led_sentinel_empty_group);
     RUN_TEST(test_sentinel_roundtrip);
