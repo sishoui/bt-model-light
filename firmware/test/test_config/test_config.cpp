@@ -283,6 +283,71 @@ void test_effect_param_size(void) {
     TEST_ASSERT_EQUAL_UINT8(0, config_effect_param_size(0x7F));         // unknown
 }
 
+// ---- LED effect table (effects-led.csv, ADR-0039 §7) --------------------
+//
+// The host never renders these effects; it only half-structure-validates a
+// module config. These tests pin the generated constants #44 will consume.
+
+static const led_effect_entry_t *led_entry(uint8_t id) {
+    for (uint32_t i = 0; i < LED_EFFECT_COUNT; i++) {
+        if (LED_EFFECT_TABLE[i].effect_id == id) return &LED_EFFECT_TABLE[i];
+    }
+    return NULL;
+}
+
+void test_led_table_covers_all_effects(void) {
+    TEST_ASSERT_EQUAL_UINT32(8, LED_EFFECT_COUNT);
+    for (uint8_t id = LED_EFF_SEG_MIN; id <= LED_EFF_SEG_MAX; id++) {
+        if (id <= LED_EFF_NAV) {
+            TEST_ASSERT_NOT_NULL(led_entry(id));
+        } else {
+            TEST_ASSERT_NULL(led_entry(id));   // no holes past the last effect
+        }
+    }
+}
+
+void test_led_param_lengths_match_declared(void) {
+    // Independent of the table: the CSV's param_bytes column.
+    TEST_ASSERT_EQUAL_UINT8(1, led_entry(LED_EFF_SOLID)->param_len);
+    TEST_ASSERT_EQUAL_UINT8(5, led_entry(LED_EFF_BLINK)->param_len);   // 1+2+2
+    TEST_ASSERT_EQUAL_UINT8(3, led_entry(LED_EFF_FADE)->param_len);    // 1+2
+    TEST_ASSERT_EQUAL_UINT8(5, led_entry(LED_EFF_BREATH)->param_len);  // 1+1+2+1
+    TEST_ASSERT_EQUAL_UINT8(4, led_entry(LED_EFF_STROBE)->param_len);  // 1+1+2
+    TEST_ASSERT_EQUAL_UINT8(3, led_entry(LED_EFF_CANDLE)->param_len);  // 1+1+1
+    TEST_ASSERT_EQUAL_UINT8(5, led_entry(LED_EFF_CHASE)->param_len);   // 1+2+1+1
+    TEST_ASSERT_EQUAL_UINT8(4, led_entry(LED_EFF_NAV)->param_len);     // 2+1+1
+}
+
+void test_led_effect_scopes(void) {
+    TEST_ASSERT_EQUAL(LED_SCOPE_CHANNEL, led_entry(LED_EFF_SOLID)->scope);
+    TEST_ASSERT_EQUAL(LED_SCOPE_CHANNEL, led_entry(LED_EFF_CANDLE)->scope);
+    TEST_ASSERT_EQUAL(LED_SCOPE_MODULE, led_entry(LED_EFF_CHASE)->scope);
+    TEST_ASSERT_EQUAL(LED_SCOPE_MODULE, led_entry(LED_EFF_NAV)->scope);
+}
+
+void test_effect_segments_do_not_overlap(void) {
+    // Every strip id must sit below the LED segment and never be in the table.
+    TEST_ASSERT_EQUAL_UINT8(0x01, EFF_SEG_MIN);
+    TEST_ASSERT_EQUAL_UINT8(0x1F, EFF_SEG_MAX);
+    TEST_ASSERT_TRUE(EFF_SEG_MAX < LED_EFF_SEG_MIN);
+    for (uint32_t i = 0; i < EFFECT_COUNT; i++) {
+        uint8_t id = EFFECT_TABLE[i].effect_id;
+        TEST_ASSERT_TRUE(id >= EFF_SEG_MIN && id <= EFF_SEG_MAX);
+        TEST_ASSERT_NULL(led_entry(id));
+    }
+}
+
+void test_strip_config_rejects_led_effect_id(void) {
+    // The point of the split: an LED effect id in a strip config is an error,
+    // not "some other effect". Validate the whole segment, not just one id.
+    for (uint8_t id = LED_EFF_SEG_MIN; id <= LED_EFF_NAV; id++) {
+        device_config_t c;
+        build_minimal(&c);
+        c.pins[0].groups[0].steps[0].layers[0].effect_id = id;
+        TEST_ASSERT_EQUAL_UINT8(ERR_INVALID_PARAMETER, config_validate(&c));
+    }
+}
+
 // ---- encode cap enforcement ---------------------------------------------
 
 void test_encode_cap_too_small(void) {
@@ -319,6 +384,11 @@ int main(int argc, char **argv) {
     RUN_TEST(test_decode_params_solid);
     RUN_TEST(test_decode_params_breath_u16);
     RUN_TEST(test_effect_param_size);
+    RUN_TEST(test_led_table_covers_all_effects);
+    RUN_TEST(test_led_param_lengths_match_declared);
+    RUN_TEST(test_led_effect_scopes);
+    RUN_TEST(test_effect_segments_do_not_overlap);
+    RUN_TEST(test_strip_config_rejects_led_effect_id);
     RUN_TEST(test_encode_cap_too_small);
     return UNITY_END();
 }

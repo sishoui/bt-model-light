@@ -107,7 +107,7 @@ notify 通道统一回传布局（固件构建 / 小程序解析共用）：
 | 偏移 | 字段 | 长度 | 说明 |
 |---|---|---|---|
 | 0 | `magic` | 4 | 固定 `42 54 4C 43`（"BTLC"，LE u32 = 0x434C5442） |
-| 4 | `version` | 1 | 配置结构版本，当前 = 1 |
+| 4 | `version` | 1 | 配置结构版本。**当前实现 = 1**；ADR-0039 落地后升到 2（每引脚块首字节加 `type`）。固件与小程序按各自常量 `CONFIG_VERSION` 校验，不符即拒绝 |
 | 5 | `flags` | 1 | 预留，写 0 |
 | 6 | `body_len` | 2 LE | 后续 body 字节数 |
 | 8 | `body` | `body_len` | 引脚配置数据（见下） |
@@ -121,7 +121,8 @@ blob 总长 = `10 + body_len`。
 
 | 字段 | 长度 | 说明 |
 |---|---|---|
-| `group_count` | 1 | 该引脚灯组数，0~5（`GROUPS_PER_PIN_MAX`） |
+| `type` | 1 | 引脚类型（ADR-0039）：`0` = WS2812B 灯带 / `1` = 外设模块线。**配置结构版本 2 起存在**；版本 1 无此字节 |
+| `group_count` | 1 | 该引脚灯组数，0~5（`GROUPS_PER_PIN_MAX`）。`type=1` 时必须为 0，模块配置走 `WRITE_MODULE_CONFIG` |
 | 灯组 × group_count | 变长 | 见下 |
 
 灯组：
@@ -147,19 +148,45 @@ blob 总长 = `10 + body_len`。
 
 | 字段 | 长度 | 说明 |
 |---|---|---|
-| `effect_id` | 1 | 效果 ID，1~8（`EFFECT_TABLE`） |
+| `effect_id` | 1 | 灯带效果 ID，`0x01–0x1F`（`EFFECT_TABLE`）。LED 模块效果是另一段 `0x20–0x3F`，**不得出现在本 blob 里**（ADR-0039） |
 | `param_len` | 1 | 参数块字节数（按 effect_id 查表应为定值；置 0 表示用默认） |
 | `params` | `param_len` | 参数块，按 `EFFECT_PARAMS` schema 顺序拼接：rgb=3B(R,G,B)、u8=1B、u16=2B LE、u32=4B LE |
 
 ### 约束
 
+- `version` 当前 = **1**；ADR-0039 落地后 = 2（每引脚块增加 1 字节 `type`）。`version` 不符 → 固件按损坏处理，fallback 出厂默认（ADR-0015）。
 - `10 + body_len ≤ FRAME_LEN_MAX(1500)`，否则固件回 `0x03 配置超限`。
-- 典型配置（8 引脚 × 2 灯组 × 2 步骤 × 2 图层）约 700~750 字节，单帧可承载。
+- 典型配置（8 引脚 × 2 灯组 × 2 步骤 × 2 图层）约 700~750 字节（v2 加 8 字节 ≈ 746），单帧可承载。
 - 最坏情况（8×5×5×2）超 1500，按超限拒绝（ADR-0013a 预算针对典型场景）。
 - `effect_id` 未知 / `param_len` 与查表不符 / 索引越界 → 固件回 `0x04 参数非法`，不崩溃。
 - `group_count = 0` 表示该引脚无灯组：固件渲染时清空整条灯带。小程序把"引脚灯带开关关闭"编码为这一形态（灯组配置仍保留在 Storage，ADR-0028）。
+- `type = 1`（模块线）时该引脚不参与灯带渲染；`group_count` 必须为 0，否则回 `0x04 参数非法`。
 - `layer_count` 仍为 1~2（固件校验不变）。小程序 UI 允许把某阶段的两个图层槽位都删空，此时以**单层 SOLID 全黑**（`color=000`、`brightness=0`）下发，渲染结果同样是该阶段不亮；"固定双槽（背景/动效）"的槽位语义只在 App 层维护，不上线（ADR-0033）。
 - spiffs 加载：magic/version/crc 任一不符 → 视为损坏，fallback 出厂默认（ADR-0015）。
+
+## WRITE_MODULE_CONFIG（0x0C）/ READ_MODULE_CONFIG（0x0D）负载
+
+> **状态：规范已定，代码未实现。** 这两个命令码尚未写入 `commands.csv`（`generate.py --check` 因此仍全绿），
+> 实现时再一并加；在那之前固件对 0x0C/0x0D 回 `0x02 不支持的命令`。见 ADR-0039。
+
+外设模块（ADR-0039）的通道与步骤配置**不进设备配置 blob**，走这两个独立命令。
+主板不做语义解析，只做半结构校验后原样转发到模块链路。
+
+| 偏移 | 字段 | 长度 | 说明 |
+|---|---|---|---|
+| 0 | `pin` | 1 | 目标引脚索引 0..7，该引脚 `type` 必须为 1 |
+| 1 | `payload` | `len-1` | 模块 CONFIG 帧的 payload，**原样字节**（见 `module-frame-spec.md` §4） |
+
+- `len < 2` → 固件回 `0x04 参数非法`。
+- `pin` 越界或该引脚 `type != 1` → `0x04 参数非法`。
+- **半结构校验**（主板做，约 20 B 常量表）：
+  - payload 第一个 effect 的 `effect_id`（若有）必须落在 `0x20–0x3F`；
+  - 每个 `param_len` 必须等于 `effects-led.csv` 中该效果声明的长度；
+  - 参数**语义与范围不校验**（模块负责）。
+- 校验失败 → `0x04 参数非法`，模块配置保持不变（不转发）。
+- 校验通过 → 主板落盘 `/modules.bin` + 转发一帧，并回 `STATUS_NOTIFY OK`（seq 回显）。
+- `READ_MODULE_CONFIG` 回同一份字节（`payload = [pin][模块 CONFIG payload]`）。
+- **协议版本要求**：`0x0C/0x0D` 属于 protocol 1.3；旧固件回 `0x02 不支持的命令`，小程序按此降级为"该设备不支持外设模块"。
 
 ## SET_BRIGHTNESS（0x0A）负载
 

@@ -93,7 +93,9 @@ const OTA_SUB = {
   PROGRESS: 0x05,  // 进度回传：[written:u32le][total:u32le]，每 256KB 与终态各发一次
 };
 
-/* ---- effects (effects.csv) ---- */
+/* ---- effects (effects.csv, segment 0x01-0x1F) ---- */
+const EFF_SEG = { min: 0x01, max: 0x1F };
+
 const EFF = {
   SOLID: 0x01,  // 常亮（纯色常亮）
   BREATH: 0x02,  // 呼吸（亮度正弦变化）
@@ -164,6 +166,97 @@ const EFFECT_PARAMS = {
   ],
 };
 
+/* ---- LED module effects (effects-led.csv, segment 0x20-0x3F) ---- */
+/* Separate id space from EFF: a strip effect id and a module effect id
+   never collide, so cross-target preset application can be rejected. */
+const LED_EFF_SEG = { min: 0x20, max: 0x3F };
+
+const LED_EFF = {
+  SOLID: 0x20,  // 常亮（单通道固定亮度）
+  BLINK: 0x21,  // 闪烁（亮灭切换）
+  FADE: 0x22,  // 渐变到目标亮度
+  BREATH: 0x23,  // 呼吸（亮度周期性起伏）
+  STROBE: 0x24,  // 频闪（周期内闪 N 次）
+  CANDLE: 0x25,  // 烛光（随机亮度抖动）
+  CHASE: 0x26,  // 流水（亮窗在通道间前进）
+  NAV: 0x27,  // 航行灯（通道奇偶两组交替）
+};
+
+/* LED effect schema: { name, scope, paramBytes, params[] } */
+const LED_EFFECT_PARAMS = {
+  SOLID: {
+    scope: 'channel',
+    paramBytes: 1,
+    params: [
+      { name: 'level', type: 'u8', size: 1, min: 0, max: 255 },
+    ],
+  },
+  BLINK: {
+    scope: 'channel',
+    paramBytes: 5,
+    params: [
+      { name: 'level', type: 'u8', size: 1, min: 0, max: 255 },
+      { name: 'on_ms', type: 'u16', size: 2, min: 10, max: 5000 },
+      { name: 'off_ms', type: 'u16', size: 2, min: 10, max: 5000 },
+    ],
+  },
+  FADE: {
+    scope: 'channel',
+    paramBytes: 3,
+    params: [
+      { name: 'level', type: 'u8', size: 1, min: 0, max: 255 },
+      { name: 'fade_ms', type: 'u16', size: 2, min: 10, max: 10000 },
+    ],
+  },
+  BREATH: {
+    scope: 'channel',
+    paramBytes: 5,
+    params: [
+      { name: 'min_level', type: 'u8', size: 1, min: 0, max: 255 },
+      { name: 'max_level', type: 'u8', size: 1, min: 0, max: 255 },
+      { name: 'period_ms', type: 'u16', size: 2, min: 100, max: 10000 },
+      { name: 'waveform', type: 'u8', size: 1, min: 0, max: 1 },
+    ],
+  },
+  STROBE: {
+    scope: 'channel',
+    paramBytes: 4,
+    params: [
+      { name: 'level', type: 'u8', size: 1, min: 0, max: 255 },
+      { name: 'count', type: 'u8', size: 1, min: 1, max: 20 },
+      { name: 'period_ms', type: 'u16', size: 2, min: 100, max: 5000 },
+    ],
+  },
+  CANDLE: {
+    scope: 'channel',
+    paramBytes: 3,
+    params: [
+      { name: 'base_level', type: 'u8', size: 1, min: 0, max: 255 },
+      { name: 'depth', type: 'u8', size: 1, min: 1, max: 255 },
+      { name: 'speed', type: 'u8', size: 1, min: 1, max: 100 },
+    ],
+  },
+  CHASE: {
+    scope: 'module',
+    paramBytes: 5,
+    params: [
+      { name: 'level', type: 'u8', size: 1, min: 0, max: 255 },
+      { name: 'period_ms', type: 'u16', size: 2, min: 100, max: 5000 },
+      { name: 'width', type: 'u8', size: 1, min: 1, max: 4 },
+      { name: 'direction', type: 'u8', size: 1, min: 0, max: 1 },
+    ],
+  },
+  NAV: {
+    scope: 'module',
+    paramBytes: 4,
+    params: [
+      { name: 'period_ms', type: 'u16', size: 2, min: 200, max: 5000 },
+      { name: 'duty', type: 'u8', size: 1, min: 1, max: 99 },
+      { name: 'fade_ms', type: 'u8', size: 1, min: 0, max: 255 },
+    ],
+  },
+};
+
 /* ---- config limits (frame-spec.md) ---- */
 const LIMITS = {
   pinCount: 8,
@@ -189,5 +282,9 @@ module.exports = {
   OTA_SUB,
   EFF,
   EFFECT_PARAMS,
+  EFF_SEG,
+  LED_EFF_SEG,
+  LED_EFF,
+  LED_EFFECT_PARAMS,
   LIMITS,
 };

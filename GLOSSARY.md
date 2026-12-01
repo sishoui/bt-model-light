@@ -7,9 +7,16 @@ Single-context glossary for `bt-model-light`. Terms here are the canonical vocab
 | Term | Definition | Avoid |
 |---|---|---|
 | 设备 (Device) | One ESP32-C3-FH4 light controller with 8 pins. | "控制器","主机" |
-| 引脚 (Pin) | One of the 8 GPIOs, each driving an independent WS2812B strip. | "通道","端口" |
+| 引脚 (Pin) | One of the 8 GPIOs. Each drives **one** of: an independent WS2812B strip, or a peripheral module link (ADR-0039). | "通道","端口" |
+| 引脚类型 (Pin type) | 引脚当前承担的输出：`0` = WS2812B 灯带 / `1` = 外设模块线。二选一，配置里每引脚 1 字节（`CONFIG_VERSION` 2 起）。 | "引脚模式","功能" |
 | 灯珠 (LED) | One WS2812B pixel, addressed by RGB (3 bytes). | "灯点","像素点" |
 | 灯带 (Strip) | The WS2812B chain attached to one pin. | "灯条" |
+| 外设模块 (Peripheral module) | 一块独立子 MCU（首款：STC8G1K08A，4 路 PWM），经单向 UART 挂在**一个引脚**上，自带通道与效果，主 MCU 只发控制帧。ADR-0039。 | "子板","扩展板","从机" |
+| 通道 (Channel) | 模块上的**一路 PWM 输出**（首款 4 路/模块）。独立可调亮度，但没有"位置/颜色"语义。与 WS2812 的灯珠是两种东西。 | "路","端口"（"通道"仅指模块通道，引脚不叫通道） |
+| 模块效果 (Module effect) | LED 模块的效果集，ID 段 `0x20–0x3F`，与 WS2812 效果**互不复用实现与参数**。单通道效果 6 个 + 模块级效果 2 个。 | "LED 灯效"（与"效果"混用时须指明作用域） |
+| 模块级效果 (Module-scope effect) | 作用于整块模块全部通道的效果（CHASE 流水 / NAV 航行灯），接管单通道配置。 | — |
+| 模块链路 (Module link) | 主 MCU → 模块的**单向** UART：`[0xAA][addr][type][len][payload][crc8]`，38400 8N1。模块不回传、无 ACK、无 OTA。见 `protocol/module-frame-spec.md`。 | "从机总线","子板通信" |
+| 换步 (Step handoff) | 主 MCU 到点发 `STEP` 帧令模块换步；**步内相位由模块自己推进**。因此跨芯片漂移不累积。 | "同步"（那是指时钟对齐，本链路不做） |
 | 灯带开关 (Pin power) | 引脚级开关（`pin.power`）：关 = 配置下发时该引脚不带灯组（`group_count=0`）→ 固件清空该灯带；开 = 正常播放。灯组配置始终保留在 Storage（ADR-0028）。 | "电源开关","总开关" |
 | 灯组 (LightGroup) | A configured range on one pin's strip with up to 5 steps. A pin has 1 group by default; add/remove up to 5 in the group config dialog. | "灯段","灯区" |
 | 灯珠区间 (LED range) | Inclusive `[start, end]` indices into a pin's strip, 0-based. | "灯珠段" |
@@ -18,10 +25,10 @@ Single-context glossary for `bt-model-light`. Terms here are the canonical vocab
 | 图层槽位 (Layer slot) | 每阶段固定的两格位置（0=背景 / 1=动效）。槽位是位置语义而非顺序：删掉背景后动效仍留第二格。两格都可删空，全空 = 该阶段不亮，下发时以单层全黑 SOLID 表达（ADR-0033）。 | "插槽" |
 | 背景层 (Background layer) | The base layer in two-layer composition (slot 0). | "底图" |
 | 动效层 (Effect layer) | The foreground layer in two-layer composition; lit pixels win (slot 1). | "前景层" |
-| 效果 (Effect) | One of the 8 built-in effect types. | "灯效","动画" |
+| 效果 (Effect) | WS2812 的 8 种内置效果（ID `0x01–0x1F`）。模块效果是另一套，见「模块效果」。 | "灯效","动画" |
 | 合成 (Composition) | Two-layer rule: effect-layer pixel is non-black → use effect; else background. | "混合","叠加" |
-| 设备配置 (DeviceConfig) | The complete configuration of one device (8 pins → groups → steps → layers). | "配置文件" |
-| 引脚能力 (Pin capability) | Number of LEDs on a pin's strip (≤100). | "灯珠数" |
+| 设备配置 (DeviceConfig) | The complete configuration of one device (8 pins → groups → steps → layers)。引脚为模块线时，该引脚的通道/步骤配置**不在这个 blob 里**，走 `WRITE_MODULE_CONFIG`（ADR-0039）。 | "配置文件" |
+| 引脚能力 (Pin capability) | 该引脚的输出能力：灯带时是灯珠数（≤100），模块线时是模块类型与通道数（ADR-0039）。 | "灯珠数"（仅在灯带语境下用） |
 | 整体开关 (Master power) | 设备图上的一键开关机：设备级状态（`SET_POWER`），关 = 设备输出全黑，**不改各引脚自己的灯带开关状态**；关机时引脚区置灰、不可点、开关不可切换，开机后各引脚按原状态恢复（ADR-0032）。 | "总开关","主开关"（指批量改引脚配置时，见 ADR-0031） |
 | 整体亮度 (Master brightness) | 设备图左下角的亮度竖条（0-255，点方块展开后上下滑动调节）：经 `SET_BRIGHTNESS` 下发，固件在输出级对**所有引脚**统一缩放；255 = 不缩放。存小程序的设备记录、断连后补发，不落设备闪存（ADR-0031）。 | "全局亮度","总亮度" |
 | 出厂默认 (Factory default) | The built-in effect played when no config or config is corrupt. | "默认灯效" |

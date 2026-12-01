@@ -5,9 +5,16 @@ Single source of truth = CSV files in protocol/ (see ADR-0011). Frame-level
 constants and config limits are declared in `frame-spec.md`; this script
 mirrors them into generated output so both ends share one numeric contract.
 
-Outputs:
-  - firmware/include/protocol_gen.h
-  - miniprogram/utils/protocol_gen.js
+Effect tables are split by target (ADR-0039 §5): `effects.csv` holds the
+WS2812 strip set (segment 0x01-0x1F), `effects-led.csv` holds the peripheral
+LED module set (segment 0x20-0x3F). IDs never overlap, so a preset carrying an
+`effect_id` can be rejected up front instead of silently playing a different
+effect on the other target.
+
+Outputs (three consumers):
+  - firmware/include/protocol_gen.h            main firmware
+  - firmware-module/include/module_protocol_gen.h  sub-MCU (Keil C51, C89)
+  - miniprogram/utils/protocol_gen.js          miniprogram
 
 Run from repo root:
     python protocol/codegen/generate.py [--check]
@@ -25,6 +32,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 PROTOCOL_DIR = ROOT / "protocol"
 OUT_C = ROOT / "firmware" / "include" / "protocol_gen.h"
+OUT_MODULE_C = ROOT / "firmware-module" / "include" / "module_protocol_gen.h"
 OUT_JS = ROOT / "miniprogram" / "utils" / "protocol_gen.js"
 
 PROTOCOL_REPO = "sishoui/bt-model-light"
@@ -45,6 +53,18 @@ STEPS_PER_GROUP_MAX = 5
 LAYERS_PER_STEP_MAX = 2
 STEP_DURATION_MIN = 1
 STEP_DURATION_MAX = 60
+
+# Effect ID segments (ADR-0039 §5). Strip effects and LED module effects are
+# separate tables on separate MCUs; the segments must never overlap so a
+# preset carrying an id meant for the other target is rejected up front.
+EFFECT_SEG_STRIP_MIN = 0x01
+EFFECT_SEG_STRIP_MAX = 0x1F
+EFFECT_SEG_LED_MIN = 0x20
+EFFECT_SEG_LED_MAX = 0x3F
+
+# LED effect scope (effects-led.csv): channel = one PWM channel, module = the
+# whole module (takes over per-channel config).
+EFFECT_SCOPES = ("channel", "module")
 
 
 # --- CSV loading ----------------------------------------------------------
@@ -91,6 +111,7 @@ def load_errors() -> list[dict]:
 
 
 def load_effects() -> list[dict]:
+    """WS2812 strip effects (effects.csv), segment 0x01-0x1F."""
     return [
         {
             "id": int(row["id"]),
@@ -101,6 +122,27 @@ def load_effects() -> list[dict]:
         }
         for row in read_csv("effects.csv")
     ]
+
+
+def load_led_effects() -> list[dict]:
+    """Peripheral LED module effects (effects-led.csv), segment 0x20-0x3F.
+
+    `scope` and `param_bytes` are authored in the CSV so the host firmware can
+    half-structure-validate a module config (~20 B of constants) without
+    parsing parameter semantics, which stays on the module (ADR-0039 §7).
+    """
+    out: list[dict] = []
+    for row in read_csv("effects-led.csv"):
+        out.append({
+            "id": int(row["id"]),
+            "code": row["code"].strip(),
+            "name": row["name"].strip(),
+            "description": row["description"].strip(),
+            "params": row["params"].strip(),
+            "scope": row["scope"].strip(),
+            "param_bytes": int(row["param_bytes"]),
+        })
+    return out
 
 
 def load_ble() -> list[dict]:
@@ -193,6 +235,68 @@ def parse_effect_params(raw: str) -> list[dict]:
     return out
 
 
+def effect_param_bytes(effect: dict) -> int:
+    """Sum of the effect's parameter sizes, from its `params` schema."""
+    return sum(p["size"] for p in parse_effect_params(effect["params"]))
+
+
+def led_scope_c_name(scope: str) -> str:
+    """CSV scope token -> C enum member. Shared by the host and module headers."""
+    return "LED_SCOPE_MODULE" if scope == "module" else "LED_SCOPE_CHANNEL"
+
+
+def validate_effect_segment(rows: list[dict], source: str,
+                            seg_min: int, seg_max: int) -> None:
+    """Reject an effect table that would break the ID contract.
+
+    Checks ids stay inside their segment and are unique within it. For tables
+    carrying `scope`/`param_bytes` (the LED set) it also checks the scope is
+    known and the declared byte count equals the schema sum, so the host's
+    length table can be trusted.
+    """
+    seen: set[int] = set()
+    for row in rows:
+        code = int(row["code"], 16)
+        name = row["name"]
+        if not seg_min <= code <= seg_max:
+            raise ValueError(
+                f"{source}: effect {name} id {row['code']} outside segment "
+                f"0x{seg_min:02X}-0x{seg_max:02X}"
+            )
+        if code in seen:
+            raise ValueError(f"{source}: duplicate effect id {row['code']} ({name})")
+        seen.add(code)
+        if "scope" in row and row["scope"] not in EFFECT_SCOPES:
+            raise ValueError(f"{source}: effect {name} has unknown scope {row['scope']!r}")
+        if "param_bytes" in row:
+            actual = effect_param_bytes(row)
+            if row["param_bytes"] != actual:
+                raise ValueError(
+                    f"{source}: effect {name} declares {row['param_bytes']} param "
+                    f"bytes but its schema sums to {actual}"
+                )
+
+
+def load_effect_tables() -> tuple[list[dict], list[dict]]:
+    """Load and validate both effect tables -> (strip, led).
+
+    Validation happens at load time so every emitter and `--check` sees only
+    consistent tables; a bad CSV row fails generation instead of producing a
+    header that compiles but disagrees with the spec.
+    """
+    strip = load_effects()
+    led = load_led_effects()
+    validate_effect_segment(strip, "effects.csv",
+                            EFFECT_SEG_STRIP_MIN, EFFECT_SEG_STRIP_MAX)
+    validate_effect_segment(led, "effects-led.csv",
+                            EFFECT_SEG_LED_MIN, EFFECT_SEG_LED_MAX)
+    overlap = {int(e["code"], 16) for e in strip} & {int(e["code"], 16) for e in led}
+    if overlap:
+        ids = ", ".join(f"0x{i:02X}" for i in sorted(overlap))
+        raise ValueError(f"effect segments overlap: {ids}")
+    return strip, led
+
+
 def direction_value(direction: str) -> str:
     """Map a CSV direction token to a C enum member or JS string literal."""
     mapping = {
@@ -211,7 +315,7 @@ def gen_c_header() -> str:
     versions = load_versions()
     commands = load_commands()
     errors = load_errors()
-    effects = load_effects()
+    effects, led_effects = load_effect_tables()
 
     pv, fv, av = versions["protocol_version"], versions["firmware_version"], versions["app_version"]
     lines: list[str] = []
@@ -309,6 +413,12 @@ def gen_c_header() -> str:
     a("")
 
     a("/* ---- effects (effects.csv) ---- */")
+    a(f"/* WS2812 strip effects. Segment 0x{EFFECT_SEG_STRIP_MIN:02X}-0x{EFFECT_SEG_STRIP_MAX:02X};")
+    a(f"   LED module effects live in 0x{EFFECT_SEG_LED_MIN:02X}-0x{EFFECT_SEG_LED_MAX:02X} and are")
+    a("   never implemented on this MCU (ADR-0039). */")
+    a(f"#define EFF_SEG_MIN 0x{EFFECT_SEG_STRIP_MIN:02X}")
+    a(f"#define EFF_SEG_MAX 0x{EFFECT_SEG_STRIP_MAX:02X}")
+    a("")
     for e in effects:
         a(f"#define EFF_{e['name']:<16} {to_c_hex(e['code'])}  /* {e['description']} */")
     a("")
@@ -354,6 +464,37 @@ def gen_c_header() -> str:
     a("};")
     a("")
 
+    a("/* ---- LED module effects (effects-led.csv, segment "
+      f"0x{EFFECT_SEG_LED_MIN:02X}-0x{EFFECT_SEG_LED_MAX:02X}) ---- */")
+    a("/* Not implemented on this MCU: the module's own firmware renders them.")
+    a("   The host only needs the ids and the parameter byte counts to reject a")
+    a("   bad WRITE_MODULE_CONFIG up front (half-structure validation, ADR-0039 §7). */")
+    a(f"#define LED_EFF_SEG_MIN 0x{EFFECT_SEG_LED_MIN:02X}")
+    a(f"#define LED_EFF_SEG_MAX 0x{EFFECT_SEG_LED_MAX:02X}")
+    a("")
+    for e in led_effects:
+        a(f"#define LED_EFF_{e['name']:<8} {to_c_hex(e['code'])}  /* {e['description']} */")
+    a("")
+    a(f"#define LED_EFFECT_COUNT {len(led_effects)}")
+    a("")
+    a("/* LED effect scope: which shape of config the effect drives. */")
+    a("typedef enum {")
+    a("    LED_SCOPE_CHANNEL = 0,  /* one PWM channel */")
+    a("    LED_SCOPE_MODULE = 1,   /* whole module; per-channel entries are ignored */")
+    a("} led_effect_scope_t;")
+    a("")
+    a("typedef struct {")
+    a("    uint8_t effect_id;")
+    a("    uint8_t param_len;        /* must equal the params[] byte count */")
+    a("    led_effect_scope_t scope;")
+    a("} led_effect_entry_t;")
+    a("")
+    a("static const led_effect_entry_t LED_EFFECT_TABLE[] = {")
+    for e in led_effects:
+        a(f'    {{ {to_c_hex(e["code"])}, {e["param_bytes"]}, {led_scope_c_name(e["scope"])} }},')
+    a("};")
+    a("")
+
     a("/* ---- crc (impl: firmware/src/protocol_parser.c) ---- */")
     a("uint16_t crc16_ccitt(const uint8_t *data, size_t len);")
     a("")
@@ -385,7 +526,7 @@ def gen_js_constants() -> str:
     versions = load_versions()
     commands = load_commands()
     errors = load_errors()
-    effects = load_effects()
+    effects, led_effects = load_effect_tables()
 
     pv, fv, av = versions["protocol_version"], versions["firmware_version"], versions["app_version"]
     lines: list[str] = []
@@ -459,7 +600,9 @@ def gen_js_constants() -> str:
     a("};")
     a("")
 
-    a("/* ---- effects (effects.csv) ---- */")
+    a("/* ---- effects (effects.csv, segment 0x01-0x1F) ---- */")
+    a(f"const EFF_SEG = {{ min: 0x{EFFECT_SEG_STRIP_MIN:02X}, max: 0x{EFFECT_SEG_STRIP_MAX:02X} }};")
+    a("")
     a("const EFF = {")
     for e in effects:
         a(f"  {e['name']}: {to_js_hex(e['code'])},  // {e['description']}")
@@ -472,6 +615,29 @@ def gen_js_constants() -> str:
         for p in parse_effect_params(e["params"]):
             a(f"    {{ name: '{p['name']}', type: '{p['type']}', size: {p['size']}, min: {p['min']}, max: {p['max']} }},")
         a("  ],")
+    a("};")
+    a("")
+    a("/* ---- LED module effects (effects-led.csv, segment 0x20-0x3F) ---- */")
+    a("/* Separate id space from EFF: a strip effect id and a module effect id")
+    a("   never collide, so cross-target preset application can be rejected. */")
+    a(f"const LED_EFF_SEG = {{ min: 0x{EFFECT_SEG_LED_MIN:02X}, max: 0x{EFFECT_SEG_LED_MAX:02X} }};")
+    a("")
+    a("const LED_EFF = {")
+    for e in led_effects:
+        a(f"  {e['name']}: {to_js_hex(e['code'])},  // {e['description']}")
+    a("};")
+    a("")
+    a("/* LED effect schema: { name, scope, paramBytes, params[] } */")
+    a("const LED_EFFECT_PARAMS = {")
+    for e in led_effects:
+        a(f"  {e['name']}: {{")
+        a(f"    scope: '{e['scope']}',")
+        a(f"    paramBytes: {e['param_bytes']},")
+        a("    params: [")
+        for p in parse_effect_params(e["params"]):
+            a(f"      {{ name: '{p['name']}', type: '{p['type']}', size: {p['size']}, min: {p['min']}, max: {p['max']} }},")
+        a("    ],")
+        a("  },")
     a("};")
     a("")
 
@@ -501,8 +667,112 @@ def gen_js_constants() -> str:
     a("  OTA_SUB,")
     a("  EFF,")
     a("  EFFECT_PARAMS,")
+    a("  EFF_SEG,")
+    a("  LED_EFF_SEG,")
+    a("  LED_EFF,")
+    a("  LED_EFFECT_PARAMS,")
     a("  LIMITS,")
     a("};")
+    a("")
+
+    return "\n".join(lines)
+
+
+# --- module (STC8G1K08A / Keil C51) header --------------------------------
+
+def gen_module_c_header() -> str:
+    """Header for the peripheral LED module's firmware (Keil C51).
+
+    Kept to C89 and ASCII only: the module side is built outside PlatformIO
+    and must not depend on anything beyond its own generated constants. No
+    per-parameter schema here -- the module renders from the same ids and
+    byte layout it is compiled against, and a mismatch is a compile-time
+    conversation between the two generated tables, not a runtime parse.
+    """
+    versions = load_versions()
+    _, led_effects = load_effect_tables()
+
+    pv = versions["protocol_version"]
+    lines: list[str] = []
+    a = lines.append
+
+    a("/* AUTO-GENERATED by protocol/codegen/generate.py -- DO NOT EDIT BY HAND.")
+    a(" * Source of truth: protocol/effects-led.csv + protocol/module-frame-spec.md.")
+    a(f" * Project: {PROTOCOL_REPO}")
+    a(" *")
+    a(f" * protocol_version {pv['major']}.{pv['minor']} (released {pv['released']})")
+    a(" *")
+    a(" * Target: STC8G1K08A (Keil C51, C89, ASCII-only source).")
+    a(" * The module renders ONLY these effects; strip effects (0x01-0x1F) are")
+    a(" * not compiled into this firmware at all (ADR-0039 section 5).")
+    a(" */")
+    a("")
+    a("#ifndef BT_MODEL_LIGHT_MODULE_PROTOCOL_GEN_H")
+    a("#define BT_MODEL_LIGHT_MODULE_PROTOCOL_GEN_H")
+    a("")
+    a("/* ---- frame (module-frame-spec.md section 2) ---- */")
+    a("#define MODULE_FRAME_HEADER 0xAA")
+    a("#define MODULE_FRAME_OVERHEAD 5  /* header+addr+type+len+crc8 */")
+    a("#define MODULE_PAYLOAD_MAX 255")
+    a("")
+    a("/* ---- frame types (module-frame-spec.md section 3) ---- */")
+    a("#define MODULE_FRAME_CONFIG 0x01")
+    a("#define MODULE_FRAME_STEP   0x02")
+    a("#define MODULE_FRAME_STATE  0x03")
+    a("")
+    a("/* ---- config payload (module-frame-spec.md section 4) ---- */")
+    a("#define MODULE_CONFIG_VERSION 1")
+    a("#define MODULE_TYPE_LED 0x01")
+    a("#define MODULE_CHANNEL_MAX 4")
+    a("#define MODULE_STEP_MAX 5")
+    a("")
+    a("/* ---- LED effect ids (effects-led.csv) ---- */")
+    a(f"/* Segment 0x{EFFECT_SEG_LED_MIN:02X}-0x{EFFECT_SEG_LED_MAX:02X}; ids below 0x{EFFECT_SEG_LED_MIN:02X}")
+    a("   belong to the strip firmware and must be rejected. */")
+    a(f"#define LED_EFF_SEG_MIN 0x{EFFECT_SEG_LED_MIN:02X}")
+    a(f"#define LED_EFF_SEG_MAX 0x{EFFECT_SEG_LED_MAX:02X}")
+    a("#define LED_EFF_NONE 0x00  /* channel off / no module effect */")
+    a("")
+    for e in led_effects:
+        a(f"#define LED_EFF_{e['name']:<8} {to_c_hex(e['code'])}")
+    a("")
+    a(f"#define LED_EFFECT_COUNT {len(led_effects)}")
+    a("")
+    a("/* ---- effect scope: 0 = one channel, 1 = whole module ---- */")
+    a("#define LED_SCOPE_CHANNEL 0")
+    a("#define LED_SCOPE_MODULE  1")
+    a("")
+    a("/* ---- param byte count per effect (must match the CSV) ---- */")
+    for e in led_effects:
+        a(f"#define LED_EFF_{e['name']}_LEN {e['param_bytes']}")
+        a(f"#define LED_EFF_{e['name']}_SCOPE {led_scope_c_name(e['scope'])}")
+    a("")
+    a("/* ---- param layout: machine-readable schema for each effect ---- */")
+    a("/* Type codes mirror the host header's param_type_t; the module has no")
+    a("   uintN_t typedefs yet, so these stay plain macros with no dependency. */")
+    a("#define LED_PARAM_U8  1")
+    a("#define LED_PARAM_U16 2")
+    a("#define LED_PARAM_U32 3")
+    a("#define LED_PARAM_RGB 4")
+    a("")
+    a("/* Macros, not tables: on an 8 KB part a string/struct table costs flash for")
+    a("   nothing, while type/offset/size/range are all the decoder needs. */")
+    for e in led_effects:
+        a(f"/* {e['name']}: {e['param_bytes']} bytes */")
+        offset = 0
+        for p in parse_effect_params(e["params"]):
+            field = p["name"].upper()
+            a(f"#define LED_EFF_{e['name']}_{field}_TYPE LED_PARAM_{p['type'].upper()}")
+            a(f"#define LED_EFF_{e['name']}_{field}_OFF {offset}")
+            a(f"#define LED_EFF_{e['name']}_{field}_SIZE {p['size']}")
+            a(f"#define LED_EFF_{e['name']}_{field}_MIN {p['min']}")
+            a(f"#define LED_EFF_{e['name']}_{field}_MAX {p['max']}")
+            offset += p["size"]
+        a("")
+    a("/* Longest param block, for fixed-size buffers. */")
+    a(f"#define LED_EFFECT_PARAM_MAX {max(e['param_bytes'] for e in led_effects)}")
+    a("")
+    a("#endif /* BT_MODEL_LIGHT_MODULE_PROTOCOL_GEN_H */")
     a("")
 
     return "\n".join(lines)
@@ -518,6 +788,7 @@ def main() -> int:
 
     targets = [
         (OUT_C, gen_c_header()),
+        (OUT_MODULE_C, gen_module_c_header()),
         (OUT_JS, gen_js_constants()),
     ]
 

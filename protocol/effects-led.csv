@@ -1,0 +1,9 @@
+id,code,name,description,params,scope,param_bytes
+1,0x20,SOLID,常亮（单通道固定亮度）,level:u8:0-255,channel,1
+2,0x21,BLINK,闪烁（亮灭切换）,level:u8:0-255;on_ms:u16:10-5000;off_ms:u16:10-5000,channel,5
+3,0x22,FADE,渐变到目标亮度,level:u8:0-255;fade_ms:u16:10-10000,channel,3
+4,0x23,BREATH,呼吸（亮度周期性起伏）,min_level:u8:0-255;max_level:u8:0-255;period_ms:u16:100-10000;waveform:u8:0-1,channel,5
+5,0x24,STROBE,频闪（周期内闪 N 次）,level:u8:0-255;count:u8:1-20;period_ms:u16:100-5000,channel,4
+6,0x25,CANDLE,烛光（随机亮度抖动）,base_level:u8:0-255;depth:u8:1-255;speed:u8:1-100,channel,3
+7,0x26,CHASE,流水（亮窗在通道间前进）,level:u8:0-255;period_ms:u16:100-5000;width:u8:1-4;direction:u8:0-1,module,5
+8,0x27,NAV,航行灯（通道奇偶两组交替）,period_ms:u16:200-5000;duty:u8:1-99;fade_ms:u8:0-255,module,4

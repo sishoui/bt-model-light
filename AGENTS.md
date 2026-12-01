@@ -13,7 +13,18 @@
   - 固件协议解析层：`cd firmware && pio test -e native`（PlatformIO + Unity，无需硬件）
   - 代码生成一致性：`python protocol/codegen/generate.py --check` 与 `python protocol/codegen/test_repeatable.py`
   - CI 三层：push 后到 GitHub Actions 看 workflow 是否全绿（可 `gh run` 查询）
-- **只有真机 / 物理硬件才能验证的才展示清单交给用户**，按 `docs/smoke-test.md`（清单当前为 **Android 单机**，无 iOS 设备；权限路径、空口 MTU/分包、灯珠实动、OTA 升级等）。对这类项，明确说清"需人工真机测试"及其原因，不要用自动测试的结论替代。
+- **只有真机 / 物理硬件才能验证的才展示清单交给用户**，按 `docs/smoke-test.md`（清单当前为 **Android 单机**，无 iOS 设备；权限路径、空口 MTU/分包、灯珠实动、OTA 升级、外设模块链路等）。对这类项，明确说清"需人工真机测试"及其原因，不要用自动测试的结论替代。
+
+### 外设模块固件（Keil C51，不进 CI）
+
+`firmware-module/`（STC8G1K08A）用 **Keil C51** 编译，**不参与 PlatformIO / GitHub Actions**（授权 + Windows 依赖无法在 CI 复现）。
+因此这部分**没有自动化测试**，改动后必须：
+
+- 本地 Keil 编译并**记录 code size**（8 KB 上限；超了先降优化等级，再砍效果）；
+- 真机跑 `docs/smoke-test.md` **第九节**（八个效果逐个视觉验收 + 无频闪 + gamma + 换步对齐）。
+
+协议变更时两侧同时改，且 `protocol/module-frame-spec.md` 是唯一真相源（不是 codegen 产物）。
+主链路（BLE）与模块链路的帧格式**不同**：前者 `len:2 + crc16`，后者 `len:1 + crc8`，不要混用。
 
 ### 小程序变更：自动触发真机预览（免扫码）
 
