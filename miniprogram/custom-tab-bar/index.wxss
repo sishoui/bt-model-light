@@ -33,6 +33,18 @@
   animation: bt-sheet-up var(--bt-dur-slow) var(--bt-ease-out) both;
 }
 
+/* 弹层打开时收起：Dock 渲染在 page 之外，页面里的固定遮罩盖不住它，
+   只能由页面把它藏起来（否则面板升起来、Dock 还浮在上面，像"按钮和 tab 重合"）。
+   用 opacity + transform 收走而不是 display:none：收起有个短促的下沉，
+   不会在弹层升起时硬闪一下；pointer-events 同时关掉，藏起来就点不到。 */
+.dock-wrap--hidden {
+  opacity: 0;
+  transform: translateY(120%);
+  pointer-events: none;
+  transition: opacity var(--bt-dur) var(--bt-ease-out),
+    transform var(--bt-dur) var(--bt-ease-out);
+}
+
 .dock {
   position: absolute;
   inset: 0;

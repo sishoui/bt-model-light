@@ -117,6 +117,24 @@
     </view>
   </view>
 
+  <!-- ===== 预设（ADR-0038）=====
+       本机预设的浏览与发布在独立页（preset-gallery），这里只给入口。
+       计数是本机实况：没有预设时提示去存一套，而不是给一个空列表。 -->
+  <view class="bt-section-title">预设</view>
+  <view class="bt-card settings-card">
+    <view class="settings-row bt-pressable" bindtap="onOpenPresetGallery">
+      <view class="bt-icon-pill"><view class="bt-ico bt-ico--doc"></view></view>
+      <view class="settings-row__body">
+        <text class="settings-row__title">预设广场</text>
+        <text class="settings-row__hint">{{galleryEnabled ? '浏览别人分享的灯效，存到本机随时用' : '暂未开放（本机预设不受影响）'}}</text>
+      </view>
+      <view class="settings-row__meta">
+        <text class="settings-row__value">{{presetCount ? presetCount + ' 条本机' : '无预设'}}</text>
+        <text class="settings-row__arrow">›</text>
+      </view>
+    </view>
+  </view>
+
   <!-- ===== 设备 ===== -->
   <view class="bt-section-title">设备</view>
   <view class="bt-card settings-card">

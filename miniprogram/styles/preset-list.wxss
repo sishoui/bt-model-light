@@ -1,0 +1,237 @@
+/* 预设卡片与多级折叠树（ADR-0038 §11）：预设面板与预设广场页共用同一份。
+ *
+ * 一条预设 = 一**张卡片**（白底 + 圆角 + 阴影）；卡头是可点的折叠头
+ * （名称 + 摘要 + 箭头），卡内是**多级折叠树**：引脚 → 灯组 → 阶段 → 图层，
+ * 每一级都能单独开合。
+ *
+ * 为什么共享：面板与广场页的"一条预设长什么样、有几层"必须一致，
+ * 各写一份必然漂移（面板加了缩进层级、广场忘了加）。 */
+
+/* ===== 卡片 ===== */
+
+.pcard {
+  background-color: var(--bt-color-bg-elevated);
+  border-radius: var(--bt-radius-card);
+  box-shadow: var(--bt-shadow-card);
+  margin-bottom: 16rpx;
+  overflow: hidden;
+}
+
+/* 卡片头：可点，展开态用底色差而不是描边（design.md §3 原则：用色阶表达层级）。 */
+.pcard__head {
+  display: flex;
+  align-items: center;
+  gap: 12rpx;
+  padding: 26rpx 28rpx;
+  transition: background-color var(--bt-dur) var(--bt-ease-out);
+}
+
+.pcard__title-wrap {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: baseline;
+  gap: 12rpx;
+}
+
+.pcard__title {
+  flex: 0 1 auto;
+  min-width: 0;
+  font-size: 30rpx;
+  line-height: 40rpx;
+  font-weight: 600;
+  color: var(--bt-color-label);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pcard__meta {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: 22rpx;
+  line-height: 30rpx;
+  color: var(--bt-color-label-tertiary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 卡片头箭头：收起指右、展开转 90° 指下。 */
+.pcard__caret {
+  flex: 0 0 auto;
+  width: 16rpx;
+  height: 16rpx;
+  margin-right: 6rpx;
+  border-right: 3rpx solid var(--bt-color-label-quaternary);
+  border-bottom: 3rpx solid var(--bt-color-label-quaternary);
+  transform: rotate(-45deg);
+  transition: transform var(--bt-dur) var(--bt-ease-out);
+}
+
+.pcard__caret--open {
+  transform: rotate(45deg);
+}
+
+/* 卡片正文：0fr ↔ 1fr 长高度（与页面阶段卡正文同一套过渡）。
+   内层 overflow:hidden，否则收起时内容先"露头"再消失。 */
+.pcard__body {
+  display: grid;
+  grid-template-rows: 0fr;
+  transition: grid-template-rows var(--bt-dur) var(--bt-ease-in-out),
+    opacity var(--bt-dur) var(--bt-ease-in-out);
+  opacity: 0;
+}
+
+.pcard__body--open {
+  grid-template-rows: 1fr;
+  opacity: 1;
+}
+
+.pcard__body-inner {
+  min-height: 0;
+  overflow: hidden;
+}
+
+.pcard__desc {
+  display: block;
+  padding: 0 28rpx 12rpx;
+  font-size: 24rpx;
+  line-height: 34rpx;
+  color: var(--bt-color-label-secondary);
+}
+
+/* ===== 多级折叠树 =====
+   行是展平的（[[presetPreview.flatRows]]），缩进由 level 决定；
+   有子级的行前面是箭头，叶子（图层）是圆点。 */
+
+.pcard__tree {
+  padding: 0 28rpx 8rpx;
+}
+
+.ptree__row {
+  display: flex;
+  align-items: center;
+  gap: 10rpx;
+  padding: 12rpx 0;
+  border-radius: var(--bt-radius-inner);
+  transition: background-color var(--bt-dur) var(--bt-ease-out);
+}
+
+/* 只有可折叠的行给按压反馈；叶子点了没反应，不该有反馈。 */
+.ptree__row--foldable {
+  padding-right: 12rpx;
+}
+
+.ptree__row--foldable:active {
+  background-color: var(--bt-color-bg-sunken);
+}
+
+/* 缩进：每深一级 +28rpx。与 .ptree__caret 同一枚方块，视觉上对齐。 */
+.ptree__row--0 {
+  padding-left: 0;
+}
+
+.ptree__row--1 {
+  padding-left: 28rpx;
+}
+
+.ptree__row--2 {
+  padding-left: 56rpx;
+}
+
+.ptree__row--3 {
+  padding-left: 84rpx;
+}
+
+.ptree__text {
+  flex: 1;
+  min-width: 0;
+  font-size: 24rpx;
+  line-height: 34rpx;
+  color: var(--bt-color-label-secondary);
+  word-break: break-all;
+}
+
+.ptree__row--muted .ptree__text {
+  color: var(--bt-color-label-quaternary);
+}
+
+/* 树内箭头：比卡头的小一号。 */
+.ptree__caret {
+  flex: 0 0 auto;
+  width: 12rpx;
+  height: 12rpx;
+  border-right: 2rpx solid var(--bt-color-label-tertiary);
+  border-bottom: 2rpx solid var(--bt-color-label-tertiary);
+  transform: rotate(-45deg);
+  transition: transform var(--bt-dur) var(--bt-ease-out);
+}
+
+.ptree__caret--open {
+  transform: rotate(45deg);
+}
+
+/* 叶子的圆点：与箭头同宽的占位，让文字左缘对齐。 */
+.ptree__dot {
+  flex: 0 0 auto;
+  width: 8rpx;
+  height: 8rpx;
+  margin: 0 2rpx;
+  border-radius: 50%;
+  background-color: var(--bt-color-gray-4);
+}
+
+/* ===== 卡片底部动作 ===== */
+
+.pcard__actions {
+  display: flex;
+  align-items: center;
+  gap: 28rpx;
+  margin: 4rpx 28rpx 0;
+  padding: 16rpx 0 22rpx;
+  border-top: 1rpx solid var(--bt-color-separator);
+}
+
+.pcard__desc + .pcard__actions,
+.pcard__tree + .pcard__actions {
+  margin-top: 8rpx;
+}
+
+.pcard__meta2 {
+  flex: 1;
+  min-width: 0;
+  font-size: 22rpx;
+  line-height: 30rpx;
+  color: var(--bt-color-label-tertiary);
+}
+
+.pcard__btns {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 28rpx;
+  flex: 0 0 auto;
+}
+
+.pcard__del {
+  font-size: 24rpx;
+  line-height: 34rpx;
+  color: var(--bt-color-danger);
+  padding: 6rpx 0;
+}
+
+.pcard__plain {
+  font-size: 24rpx;
+  line-height: 34rpx;
+  color: var(--bt-color-label-secondary);
+  padding: 6rpx 0;
+}
+
+.pcard__apply {
+  font-size: 26rpx;
+  line-height: 36rpx;
+  font-weight: 600;
+  color: var(--bt-color-accent);
+  padding: 6rpx 0;
+}

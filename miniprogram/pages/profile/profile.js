@@ -18,6 +18,8 @@ const autoSync = require('../../utils/autoSync')
 const userStore = require('../../utils/userStore')
 const cloudSync = require('../../utils/cloudSync')
 const telemetry = require('../../utils/telemetry')
+const presetStore = require('../../utils/presetStore')
+const presetApi = require('../../utils/presetApi')
 const {
   listDevices,
   getDeviceFirmwareVersion,
@@ -89,9 +91,12 @@ Page({
     cloudAt: '',
     syncBusy: false,
 
+    // ---- 预设（ADR-0038） ----
+    presetCount: 0,
+    galleryEnabled: false,
+
     // ---- 设置（原有） ----
-    simModeEnabled: false,
-    errorLogCount: 0,
+    simModeEnabled: false,    errorLogCount: 0,
     errorBuckets: [],
     errorChartMax: 0,
     logPanelOpen: false,
@@ -116,12 +121,21 @@ Page({
     this.setData({
       simModeEnabled: isSimModeEnabled(),
       errorLogCount: getErrorLog().length,
+      // 预设计数是本机实况（广场关闭时也照常显示——本机预设不依赖广场）。
+      presetCount: presetStore.listPresets().length,
+      galleryEnabled: presetApi.isGalleryEnabled(),
     })
     this._syncTabBar()
     this._refreshIdentity()
     this._refreshCloudStatus()
     this._refreshErrorChart()
     this._refreshFwVersion()
+  },
+
+  // 预设广场 / 我的预设：同一个页面，两个 Tab。
+  // 广场未开放也照常进入——「我的预设」完全可用，进去才看得到本机那条轨。
+  onOpenPresetGallery() {
+    wx.navigateTo({ url: '/pages/preset-gallery/preset-gallery' })
   },
 
   // 自定义 tabBar（悬浮 Dock）的选中态由页面同步；测试环境无 getTabBar。

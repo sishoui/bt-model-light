@@ -87,7 +87,36 @@ create table if not exists daily_stats (
 );
 `
 
-const SCHEMA_ALL = SCHEMA + TELEMETRY_SCHEMA
+// 预设广场（ADR-0038）：用户提交的公开配置预设。
+//
+// payload 是**不透明 JSON 文本**：服务端不解析灯组结构（解析就得在 Node 里
+// 复制一份 configCodec 的校验规则，两份规则必然漂移）。只校验可 parse、
+// 体积上限、以及 schema_version 是整数；结构校验在小程序侧做。
+//
+// 五级 scope 与小程序数据模型同构：device / pin / group / step / effect。
+// 预设不可编辑（改 = 删 + 重发），所以没有 updated_at 与版本状态机。
+const PRESET_SCHEMA = `
+create table if not exists presets (
+  id             integer primary key autoincrement,
+  user_id        integer not null references users(id) on delete cascade,
+  scope          text    not null check (scope in ('device','pin','group','step','effect')),
+  name           text    not null,
+  description    text    not null default '',
+  payload        text    not null,
+  schema_version integer not null default 1,
+  meta           text    not null default '{}',
+  status         text    not null default 'public' check (status in ('public','removed')),
+  apply_count    integer not null default 0,
+  report_count   integer not null default 0,
+  created_at     integer not null,
+  removed_at     integer
+);
+create index if not exists idx_presets_status_scope on presets(status, scope, created_at desc);
+create index if not exists idx_presets_user on presets(user_id, created_at desc);
+create index if not exists idx_presets_hot on presets(status, apply_count desc, created_at desc);
+`
+
+const SCHEMA_ALL = SCHEMA + TELEMETRY_SCHEMA + PRESET_SCHEMA
 
 let _db = null
 

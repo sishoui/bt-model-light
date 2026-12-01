@@ -5,8 +5,8 @@
 // 每个可调数字参数是一个细边圆环控件：环长与环下数值都按量程显示成 1-100%，
 // 点一下在该图层卡片内展开一行数字轴，拖动实时改值（环同步走），松手才下发；
 // 枚举参数不占圆环，直接给一排选项卡，点一下即换档。
-// 列表顺序即播放顺序，段内 ↑↓ 调整先后。修改即推送：任何有效改动落盘 Storage 后
-// 经 autoSync 防抖下发固件（WRITE_CONFIG + APPLY），无保存按钮。
+// 列表顺序即播放顺序：长按阶段卡片 2s 后拖动排序（其余卡片缩小让位），松手重排。
+// 修改即推送：任何有效改动落盘 Storage 后经 autoSync 防抖下发固件（WRITE_CONFIG + APPLY），无保存按钮。
 // 引脚固定 8 个（硬件不可增删），本页无删除引脚入口。
 //
 // 编辑态用页面 data（ADR-0023），与已保存态分离。离开拦截仅在同步在途
@@ -14,242 +14,62 @@
 // 灯效参数 schema 直接消费 protocol_gen 的 EFFECT_PARAMS（与固件 ADR-0018 同源），
 // 切换灯效即按 schema 重建参数表单。Storage 真相源经 configCodec 编码下发固件。
 
-const { getDeviceConfig, saveDeviceConfig, getDevicePower } = require('../../utils/deviceStore')
-const { encodeConfigBlob, validateConfig, effectName, clampInt } = require('../../utils/configCodec')
+const { getDeviceConfig, saveDeviceConfig, getDevicePower, getDeviceBrightness, saveDeviceBrightness } = require('../../utils/deviceStore')
+const {
+  encodeConfigBlob,
+  validateConfig,
+  effectName,
+  clampInt,
+  extractPreset,
+  applyPreset,
+  validatePresetPayload,
+  describeClamped,
+  CONFIG_VERSION,
+} = require('../../utils/configCodec')
+const presetStore = require('../../utils/presetStore')
 const { getRecentColors, pushRecentColor, rgbToHex, hexToRgb, hsvToRgb, rgbToHsv } = require('../../utils/recentColors')
 const { EFF, EFFECT_PARAMS, LIMITS } = require('../../utils/protocol_gen')
 const autoSync = require('../../utils/autoSync')
 const charts = require('../../utils/chartHelpers')
 
-// ---- 静态选项（下拉 range / 文案） -------------------------------------------
+// ---- 图层参数与 VM：全部来自 utils/layerVM（页面与预设预览共用同一套） ----
+// 为什么抽出去：预设预览必须"和页面显示一样"，唯一可靠的做法是同一份数据、
+// 同一套 class。这里只留页面独有的编辑身份（gid/sid/uid）与交互态。
 
-// 效果 id → 中文名（ADR-0017 表）。
-const EFFECT_LABELS = {
-  [EFF.SOLID]: '常亮',
-  [EFF.BREATH]: '呼吸',
-  [EFF.BLINK]: '闪烁',
-  [EFF.MARQUEE]: '跑马灯',
-  [EFF.RAINBOW]: '彩虹渐变',
-  [EFF.METEOR]: '流星拖尾',
-  [EFF.DUAL_GRADIENT]: '双色渐变',
-  [EFF.RHYTHM]: '律动跳变',
-}
+const {
+  EFFECT_LABELS,
+  EFFECT_ICONS,
+  EFFECT_OPTIONS,
+  PARAM_OPTIONS,
+  LAYER_SLOTS,
+  stageDefaultName,
+  clamp,
+  clampRatio,
+  percentOfRatio,
+  gaugeRatioOf,
+  buildParamFields,
+  buildLayerCard,
+  applyNumberFieldValue,
+  fieldsToParams,
+  splitFields,
+  layerLid,
+  makeLayer,
+  emptyLayer,
+  emptyLayerSlots,
+  defaultLayer,
+} = require('../../utils/layerVM')
 
-// 效果 id → 磁贴图标类名（纯 CSS 画的方形图标，见 pin-detail.wxss）。
-// 灯效选择从原生 picker 换成磁贴面板：图标比文字更快辨认，也容得下 8 种。
-const EFFECT_ICONS = {
-  [EFF.SOLID]: 'solid',
-  [EFF.BREATH]: 'breath',
-  [EFF.BLINK]: 'blink',
-  [EFF.MARQUEE]: 'marquee',
-  [EFF.RAINBOW]: 'rainbow',
-  [EFF.METEOR]: 'meteor',
-  [EFF.DUAL_GRADIENT]: 'dual',
-  [EFF.RHYTHM]: 'rhythm',
-}
+// 共享层的 defaultStep 不带页面编辑身份（sid）——页面版在下方包装它。
+const { defaultStep: defaultStepShared } = require('../../utils/layerVM')
 
-// picker 选项：索引即 EFF id 顺序（1..8）。
-const EFFECT_OPTIONS = Object.keys(EFF)
-  .map((k) => EFF[k])
-  .sort((a, b) => a - b)
-  .map((id) => ({ id, label: EFFECT_LABELS[id] || `效果 ${id}`, icon: EFFECT_ICONS[id] || 'solid' }))
-
-// 参数名 → 中文标签（圆环下方小字）。
-const PARAM_LABELS = {
-  color: '颜色',
-  color2: '色 2',
-  brightness: '亮度',
-  speed: '速度',
-  direction: '方向',
-  period: '周期',
-  waveform: '波形',
-  on_time: '亮时',
-  off_time: '灭时',
-  led_count: '灯珠',
-  gap: '间隔',
-  spread: '扩散',
-  tail_length: '尾长',
-  decay: '衰减',
-  mode: '模式',
-  pattern: '节奏',
-  step_size: '步长',
-}
-
-// 参数名 → 圆环内的图标类名（纯 CSS 伪元素画的极简线条图形，见 pin-detail.wxss）。
-// 颜色参数不在此列——它是实心色盘，没有环也放不了图标。
-const PARAM_ICONS = {
-  brightness: 'sun',
-  speed: 'speed',
-  direction: 'arrow',
-  period: 'clock',
-  waveform: 'wave',
-  on_time: 'lamp-on',
-  off_time: 'lamp-off',
-  led_count: 'dots',
-  gap: 'gap',
-  spread: 'spread',
-  tail_length: 'tail',
-  decay: 'decay',
-  mode: 'toggle',
-  pattern: 'rhythm',
-  step_size: 'step',
-}
-
-// effect id → schema 名复用 configCodec.effectName（单一真相源，避免重造反向表）。
-// clamp 复用 configCodec.clampInt。
-
-function clamp(v, min, max) {
-  return clampInt(v, min, max)
-}
-
-// 参数默认值（新建图层 / 切换灯效时）。
-function defaultParamValue(p) {
-  if (p.type === 'rgb') return [255, 255, 255]
-  if (p.name === 'brightness') return 128
-  if (p.name === 'speed') return 50
-  return p.min
-}
-
-// ---- 图层参数：schema ↔ 表单字段 -------------------------------------------
-
-// 枚举型参数：不占圆环，渲染成一排选项卡（选项标签 → 值由 min 起算的序号）。
-const PARAM_OPTIONS = {
-  direction: ['正向', '反向'],
-  waveform: ['正弦', '方波'],
-  mode: ['渐变', '渐变回卷'],
-}
-
-// ---- 刻度轴（gauge）-----------------------------------------------------------
-// 点数值圆环 → 在该图层卡片内展开一行数字轴（横向拖动改值）。
-// 轴 = 量程 min..max 均分 steps 格，拖动位置按"格"量化，避免 u8 参数拖出小数；
-// 刻度文字与环下数值同口径（1-100%），圆环进度与轴位置都从同一个 value 派生。
-//
-// 注意：比例（0~1）必须用 clampRatio 而不是 clamp——clamp 走 clampInt，
-// 会把 0.4 取整成 0，拖动/环长全部退化成两端。
-
-function clampRatio(v) {
-  const n = Number(v)
-  if (!isFinite(n)) return 0
-  return n < 0 ? 0 : n > 1 ? 1 : n
-}
-
-// 比例（0~1）→ 展示用百分比（1~100）。全页数字统一走这一处：
-// 环长 / 环下文字 / 数字轴刻度不会各算各的。0 显示 1%（不显示"无"）。
-function percentOfRatio(ratio) {
-  return Math.max(1, Math.min(100, 1 + Math.round(clampRatio(ratio) * 99)))
-}
-
-// 拖动位置（0~1）→ 刻度值：先落到最近的格，再换算回实际单位。
+// 刻度轴：拖动位置按"格"量化，避免 u8 参数拖出小数。
 function gaugeValueAt(ratio, min, max, steps) {
   const n = Math.max(1, steps || 1)
   if (n === 1) return min
   const idx = Math.round(clampRatio(ratio) * (n - 1))
-  // 连续量的步长恒为 1（schema 里的量程都是整数）。
   const span = max - min
   const stride = span / (n - 1)
   return clamp(Math.round(min + idx * stride), min, max)
-}
-
-// 刻度值 → 拖动位置（0~1）：gaugeValueAt 的逆，用于初始摆放高亮档。
-function gaugeRatioOf(value, min, max) {
-  const span = max - min
-  if (!(span > 0)) return 0
-  return clampRatio((value - min) / span)
-}
-
-// 数字轴只有一个手柄在细线上滑动，不排刻度数字：名称与当前百分比已经在同一行，
-// 再铺 5 档数字只会让人读成"第二条进度条"。
-
-// 按 effect 的 EFFECT_PARAMS schema 生成控件描述（供 WXML 渲染）。
-// 三类控件：rgb → 实心色盘（走颜色弹层）；枚举 → 选项卡；其余数值 → 细边圆环，
-// 环长与环下数值都是 1-100% 的百分比。下发固件的仍是原始值，百分比只是展示口径。
-function buildParamFields(effectId, params) {
-  const spec = EFFECT_PARAMS[effectName(effectId)] || []
-  const src = params || {}
-  return spec.map((p, fi) => {
-    let value
-    let hex = null
-    if (p.type === 'rgb') {
-      const v = Array.isArray(src[p.name]) ? src[p.name] : defaultParamValue(p)
-      value = [clamp(v[0], 0, 255), clamp(v[1], 0, 255), clamp(v[2], 0, 255)]
-      hex = rgbToHex(value)
-    } else {
-      const v = src[p.name] === undefined ? defaultParamValue(p) : src[p.name]
-      value = clamp(v, p.min, p.max)
-    }
-    const options = p.type === 'rgb' ? null : PARAM_OPTIONS[p.name] || null
-    const isEnum = !!options
-    // 刻度轴分档：连续量按 1 递增一格。
-    const steps = p.type === 'rgb' ? 0 : p.max - p.min + 1
-    const percent = p.type === 'rgb' || isEnum ? null : percentOfRatio(gaugeRatioOf(value, p.min, p.max))
-    const optionIndex = isEnum ? clamp(value - p.min, 0, options.length - 1) : 0
-    // 展示文本：色盘无文字；枚举是选中项名；数值是百分比（与环长同源）。
-    const valueText = p.type === 'rgb' ? '' : isEnum ? options[optionIndex] : `${percent}%`
-    return {
-      name: p.name,
-      label: PARAM_LABELS[p.name] || p.name,
-      // 在 layer.fields 里的下标：色盘弹层按它定位目标字段。
-      index: fi,
-      type: p.type,
-      min: p.min,
-      max: p.max,
-      value,
-      hex,
-      options,
-      optionIndex,
-      // 枚举选项序号（0 起），供选项卡高亮：value 是协议值，不能直接当索引。
-      displayValue: isEnum ? optionIndex : value,
-      percent,
-      // 圆环进度（1~100）：rgb / 枚举不画环，给 null 让 WXML 走别的分支。
-      ring: percent,
-      // 环内图标（极简线条图形），色盘参数没有。
-      icon: p.type === 'rgb' ? '' : PARAM_ICONS[p.name] || 'dot',
-      steps,
-      valueText,
-    }
-  })
-}
-
-// 把一个数值写进字段并重算派生项（百分比 / 环长 / 展示文本）。
-// 刻度轴拖动、枚举选项卡、灯效切换都汇到这里，三处口径不会漂。
-function applyNumberFieldValue(f, value) {
-  f.value = clamp(value, f.min, f.max)
-  if (f.options) {
-    f.optionIndex = clamp(f.value - f.min, 0, f.options.length - 1)
-    f.displayValue = f.optionIndex
-    f.valueText = f.options[f.optionIndex]
-    return f
-  }
-  f.percent = percentOfRatio(gaugeRatioOf(f.value, f.min, f.max))
-  f.ring = f.percent
-  f.valueText = `${f.percent}%`
-  return f
-}
-
-// 表单字段 → params 对象（编码用）：发出去的永远是协议原值，不是百分比。
-function fieldsToParams(fields) {
-  const out = {}
-  for (const f of fields) {
-    if (f.type === 'rgb') out[f.name] = [clamp(f.value[0], 0, 255), clamp(f.value[1], 0, 255), clamp(f.value[2], 0, 255)]
-    else out[f.name] = clamp(f.value, f.min, f.max)
-  }
-  return out
-}
-
-// ---- 图层卡片摘要（纵向一列，整行宽度足够放更多参数） -----------------------
-
-// 摘要参数：这几个是用户最常看的（灯效节奏感与亮度），纵向整行放得下。
-const SUMMARY_PARAMS = ['brightness', 'speed', 'spread', 'tail_length']
-
-// 字段 → 卡片摘要：首个 rgb 字段作色块，关键参数拼一行文案（数值同口径 = 百分比）。
-function buildLayerCard(fields) {
-  const color = fields.find((f) => f.type === 'rgb')
-  const parts = []
-  for (const name of SUMMARY_PARAMS) {
-    const f = fields.find((fd) => fd.name === name && fd.type !== 'rgb' && !fd.options)
-    if (f) parts.push(`${f.label} ${f.valueText || f.percent}`)
-  }
-  return { swatch: color ? color.hex : null, summary: parts.join(' · ') }
 }
 
 // 图层 VM 的卡片摘要重算（字段改动后调用）：色板摘要 + 渐变色带 + 分组字段。
@@ -257,118 +77,23 @@ function buildLayerCard(fields) {
 function refreshLayerCard(layer) {
   const fields = layer.fields || []
   const base = Object.assign({}, layer, buildLayerCard(fields), splitFields(fields))
-  // 渐变色带：RAINBOW/DUAL_GRADIENT/METEOR 等多色灯效在卡片底部画一条
-  // CSS linear-gradient，让效果一眼可见（SOLID/BLINK 返回 null 不画）。
   base.gradientCss = charts.layerGradientCss(base.effect, base.fields || [])
   return base
 }
 
-// ---- 默认模型 + VM 转换 -----------------------------------------------------
+// ---- 默认模型 + VM 转换（页面编辑身份） --------------------------------------
+// 图层/阶段的**结构**来自 utils/layerVM；页面只额外持有编辑身份：
+//   gid = 灯组身份、sid = 阶段身份（wx:key 与拖拽定位都用它）。
+// 预设预览不需要这些，所以它们不属于共享层。
 
 let _uidSeq = 1
 function uid() {
   return _uidSeq++
 }
 
-// 图层槽位：每阶段固定两格，0 = 背景、1 = 动效。槽位是位置语义而不是顺序——
-// 删掉背景后动效仍留在第二格；两格都空即该阶段不亮（ADR-0033）。
-const LAYER_SLOTS = [
-  { slot: 0, role: '背景' },
-  { slot: 1, role: '动效' },
-]
-
-// 图层身份 = 槽位，而非"第几次创建"。必须**跨加/删/换灯效保持不变**：
-// WXML 拿它当 wx:key，一变模板就把整行拆掉重建，行内的高度/透明度过渡来不及播
-// ——这是"加/删图层看不到过渡"的根因。槽位在每阶段内唯一（0/1）；
-// 用字符串是为了不与 wx:key 的数组下标语义混淆。
-function layerLid(slot) {
-  return `layer-${slot}`
-}
-
-// 空槽占位：卡片渲染用（保留在数组里让两格位置固定），不参与下发编码。
-function emptyLayer(slot) {
-  return {
-    lid: layerLid(slot),
-    slot,
-    role: LAYER_SLOTS[slot].role,
-    empty: true,
-    effect: null,
-    effectName: '',
-    effectIcon: '',
-    accent: '',
-    fields: [],
-    ringFields: [],
-    optionFields: [],
-    swatch: null,
-    summary: '',
-    gradientCss: null,
-  }
-}
-
-function emptyLayerSlots() {
-  return LAYER_SLOTS.map((s) => emptyLayer(s.slot))
-}
-
-// 图层 VM：effectName/effectIcon 供 WXML 直接显示（避免依赖 EFF id 连续假设的下标运算）；
-// swatch/summary 供图层卡片只读展示。
-// fields 保持 schema 原序（编码与测试都按它走），渲染另按控件形态分成两组：
-// ringFields（圆环/色盘，四列）+ optionFields（枚举选项卡，整行）。
-function splitFields(fields) {
-  return {
-    ringFields: fields.filter((f) => !f.options),
-    optionFields: fields.filter((f) => !!f.options),
-  }
-}
-
-function makeLayer(effectId, params, lid, slot) {
-  const fields = buildParamFields(effectId, params)
-  const card = buildLayerCard(fields)
-  const at = slot || 0
-  return Object.assign(
-    {
-      // 身份跟槽位走（见 layerLid）：换灯效、删了再建都保持一致，
-      // 否则模板会重建整行，行内过渡全部失效。
-      lid: lid || layerLid(at),
-      slot: at,
-      role: LAYER_SLOTS[at].role,
-      empty: false,
-      effect: effectId,
-      effectName: EFFECT_LABELS[effectId] || `效果 ${effectId}`,
-      effectIcon: EFFECT_ICONS[effectId] || 'solid',
-      // 灯效主题色：磁贴图标底/描边走它（与时间轴左轴节点同源）。
-      accent: charts.effectColor(effectId),
-      fields,
-      ...splitFields(fields),
-      swatch: card.swatch,
-      summary: card.summary,
-      // 渐变色带 CSS（多色灯效用，单色返回 null）。
-      gradientCss: charts.layerGradientCss(effectId, fields),
-    },
-  )
-}
-
-function defaultLayer(effectId, slot) {
-  return makeLayer(effectId || EFF.SOLID, null, null, slot)
-}
-
-// 阶段默认名：阶段一/二/…（上限 5，超出回退数字）。
-const CN_NUMS = ['一', '二', '三', '四', '五']
-function stageDefaultName(i) {
-  return '阶段' + (CN_NUMS[i] || String(i + 1))
-}
-
-// 阶段条分段宽度：最小长度(rpx) + 按时长比例分配剩余宽度（运行时测量容器宽）。
-
+// 阶段（页面版）：共享层的 defaultStep 不带 sid，这里补上。
 function defaultStep(index) {
-  // 只启用背景槽（默认常亮），动效槽留空——与旧行为一致（每阶段至少一层）。
-  return {
-    sid: uid(),
-    name: stageDefaultName(index || 0),
-    duration: 5,
-    transition: 0,
-    loopMode: 1,
-    layers: [defaultLayer(EFF.SOLID, 0), emptyLayer(1)],
-  }
+  return Object.assign({ sid: uid() }, defaultStepShared(index))
 }
 
 function defaultGroup(name) {
@@ -390,6 +115,23 @@ function nextGroupName(groups) {
 // ---- 灯珠拖选几何（#31） ----------------------------------------------------
 // 长按激活阈值：ms。短触（点击）不触发拖选，避免误改配置。
 const LONG_PRESS_MS = 1000
+
+// ---- 阶段拖拽排序 -----------------------------------------------------------
+// 长按 2s 激活：卡片跟随手指走、其余卡片收成标题行让位。为什么必须要求"先静止按住"：
+// 纵向拖动与页面滚动共用同一个手势，不先区分意图就会被滚动抢走（ADR-0027 当初
+// 因此退回 ↑↓ 按钮）。长按期间的位移超过容差即判定为滚动，不进入拖动态。
+const STEP_DRAG_PRESS_MS = 2000
+const STEP_DRAG_SLOP = 8
+// 收起态一行的高度（rpx）：拖动态把 .tl-row 的高度钉成这个值，落点换算与让位
+// 位移都按它算。必须是常量而不是运行时测量——测量要等收起过渡播完，拖动一启动
+// 就没有可用值，中间态还会让换算忽大忽小（手感发飘）。
+// 与 pin-detail.wxss 的 `.timeline--dragging .tl-row { height }` 一一对应。
+const STEP_ROW_PITCH_RPX = 150
+// rpx → px 的换算比例在 onLoad 量一次（屏宽 / 750）。
+let _rpx2px = 0.5
+function rpxToPx(rpx) {
+  return rpx * _rpx2px
+}
 
 // 刻度轴展开/收起动画时长（ms）：与 pin-detail.wxss 的 .gauge--* 关键帧保持一致。
 // 收起时先把 gauge 置空、把快照放进 gaugeClosing 播完动画再摘掉节点，
@@ -452,6 +194,28 @@ function groupToVM(g, index) {
   }
 }
 
+// 阶段 VM → Storage 模型（不含 sid/name/fields）。与 vmToGroup 里的步骤部分同口径：
+// 空槽不下发，只发有图层的槽位并带上 slot。预设导出走这一份，保证存下来的和
+// 真正下发的结构一致。
+function vmToStep(step) {
+  return {
+    duration: step.duration,
+    transition: step.transition,
+    loopMode: step.loopMode,
+    layers: (step.layers || [])
+      .filter((l) => l && !l.empty)
+      .map((l) => ({ slot: l.slot, effect: l.effect, params: fieldsToParams(l.fields) })),
+  }
+}
+
+// 阶段 Storage 模型 → 页面 VM（单个阶段）。复用 groupToVM 的图层落格规则：
+// 图层按 slot 落格、缺槽补空占位、异常项丢弃。预设套用与正常载入因此同构。
+function stepPayloadToVM(step) {
+  // groupToVM 吃的是**灯组**（{ name, ledStart, ledEnd, steps }），不是 { groups }。
+  const groupVm = groupToVM({ name: '', ledStart: 0, ledEnd: 0, steps: [step] }, 0)
+  return groupVm.steps[0]
+}
+
 // 页面编辑态 VM → Storage / wire 模型（去掉 gid/sid/lid/fields）。
 // 空槽不下发；只发有图层的槽位，并带上 slot 以便重载后回到同一格。
 function vmToGroup(g) {
@@ -459,15 +223,7 @@ function vmToGroup(g) {
     name: g.name,
     ledStart: g.ledStart,
     ledEnd: g.ledEnd,
-    steps: g.steps.map((s) => ({
-      name: s.name,
-      duration: s.duration,
-      transition: s.transition,
-      loopMode: s.loopMode,
-      layers: s.layers
-        .filter((l) => l && !l.empty)
-        .map((l) => ({ slot: l.slot, effect: l.effect, params: fieldsToParams(l.fields) })),
-    })),
+    steps: g.steps.map((s) => Object.assign({ name: s.name }, vmToStep(s))),
   }
 }
 
@@ -487,6 +243,9 @@ Page({
     // 沉浸式导航（navigationStyle: custom）：引脚图铺到屏幕最上，原生导航栏不占位。
     // 代价是返回键要自己画、提示条要自己避开胶囊——几何在 onLoad 量一次。
     navTop: 0, // 返回钮与胶囊齐平的 top（px）
+    // 顶栏右沿让出胶囊宽度（px）：「预设」钮贴在胶囊左边。
+    // 这一行与原生胶囊同高，右沿只给 32rpx 会把钮整个塞到胶囊底下（点了没反应）。
+    navRight: 16,
     bannerTop: 0, // 模拟提示条挂在胶囊下沿之下（px）
     // 模拟模式标志（onLoad 设置，用于显示提示）。
     simMode: false,
@@ -500,12 +259,33 @@ Page({
     ledCells: [], // [{ i, state }] 渲染用（state: empty/selected/occupied/drag-*）
     // 灯组配置弹窗（点灯组标题行「配置」打开）：名称 + 灯珠范围拖选内嵌其中。
     groupConfigOpen: false,
+    // 预设面板（ADR-0038）：五级共用同一个组件，mode/scope 决定文案与行为。
+    // target 记录"打开面板时抓的那一份载荷"（存）或"要套到哪"（应用），
+    // 避免面板开着时页面数据又变了导致套错位置。
+    presetOpen: false,
+    presetMode: 'apply', // 'save' | 'apply'
+    presetScope: 'pin', // 'device' | 'pin' | 'group' | 'step' | 'effect'
+    presetTitle: '',
+    presetHint: '',
+    // 存为预设时的载荷快照（打开面板那一刻抓的；输入期间页面刷新不改它）。
+    presetDraft: null,
     // 竖向时间轴左轴的派生数据：每段起始时刻(s) / 节点环色 / 是否两格都空。
     stepAxis: [],
     // 当前灯组总时长(s)：阶段标题右侧展示。
     stepsTotal: 0,
     // 新增阶段的进入动画标记（该下标播放一次淡入后清除）。
     enterIndex: -1,
+    // 阶段拖拽排序态（长按 2s 激活）：dragStep 为被拖动下标（-1 = 未拖），
+    // stepDragY 为被拖卡跟手的纵向位移(px)，stepShift 为其余卡片的让位位移(px)，
+    // stepHover 为当前落点下标，dragCardStyle 是它脱离行流后钉在原位的内联定位
+    // （top/left/width，px）。拖动期间锁页面滚动（page-style overflow hidden），
+    // 松手解锁、所有卡片一起展开回原样。
+    dragStep: -1,
+    stepDragY: 0,
+    stepShift: [],
+    stepHover: 0,
+    dragCardStyle: '',
+    pageScrollLocked: false,
     // 展开中的刻度轴：{ si, li, kind, name, label, min, max, steps,
     //   value, readout, ratio }。kind = 'duration' | 'param'，
     //   kind === 'param' 时轴渲染在 li 这张图层卡片内；duration 渲染在阶段卡片底部。
@@ -545,6 +325,17 @@ Page({
     const app = getApp()
     this._deviceId = (app && app.globalData && app.globalData.currentDeviceId) || null
     _uidSeq = 1
+    // 预设面板打开时的上下文快照（存/应用都以它为准，见 _openPreset）。
+    this._presetTarget = null
+    // rpx → px 比例：拖拽行距在 JS 侧要用 px 算位移（CSS 那边是 rpx）。
+    // 750rpx = 屏宽，取不到屏宽时按 iPhone 的 0.5 兜底。
+    try {
+      const win = (wx.getWindowInfo && wx.getWindowInfo()) || {}
+      const w = win.windowWidth || (wx.getSystemInfoSync && wx.getSystemInfoSync().windowWidth) || 375
+      _rpx2px = w / 750
+    } catch (e) {
+      _rpx2px = 0.5
+    }
     this._loadFromStore(Number.isFinite(pin) ? pin : 0)
     this.setData({ simMode: !!(app && app.globalData && app.globalData.simMode) })
     this._measureNavSafeArea()
@@ -558,8 +349,13 @@ Page({
 
   // 量沉浸式下的避让几何（与 home.js 同一套算法）。
   //   navTop     返回钮与右上角胶囊齐平 → 取胶囊的 top
+  //   navRight   顶栏右沿让出胶囊宽度 → 屏宽 − 胶囊左沿 + 8px
   //   bannerTop  模拟提示条挂在胶囊之下 → 取胶囊的 bottom + 8px
-  // 取不到胶囊信息（老基础库/测试）时退回 状态栏 + 4 / 状态栏 + 44。
+  // 取不到胶囊信息（老基础库/测试）时退回 状态栏 + 4 / 右 16px / 状态栏 + 44。
+  //
+  // navRight 为什么必须量：顶栏这一行与原生胶囊**同一水平带**，右沿只留设计边距
+  // （32rpx）时「预设」钮正好落在胶囊下面——胶囊是原生层，永远盖在上面，
+  // 表现为"按钮点了没反应"。首页的名称行早就用同一算法让位，引脚页漏了这一处。
   _measureNavSafeArea() {
     let win = {}
     try {
@@ -568,6 +364,7 @@ Page({
       win = {}
     }
     const statusBar = win.statusBarHeight || 20
+    const winWidth = win.windowWidth || win.screenWidth || 375
     let menu = null
     try {
       menu = wx.getMenuButtonBoundingClientRect && wx.getMenuButtonBoundingClientRect()
@@ -577,6 +374,7 @@ Page({
     const hasMenu = !!(menu && menu.height)
     this.setData({
       navTop: Math.round(hasMenu ? menu.top : statusBar + 4),
+      navRight: Math.round(hasMenu ? winWidth - menu.left + 8 : 16),
       bannerTop: Math.round(hasMenu ? menu.bottom + 8 : statusBar + 44),
     })
   },
@@ -586,10 +384,18 @@ Page({
     wx.navigateBack()
   },
 
+  // 页面滚动位置：拖拽排序锁滚动时记下来，解锁后滚回原处（部分基础库在
+  // overflow 从 hidden 变回 auto 时会把页面滚回顶部）。只在序号变化时记，
+  // 不为滚动本身做任何渲染。
+  onPageScroll(e) {
+    if (typeof e.scrollTop === 'number') this._scrollTop = e.scrollTop
+  },
+
   onUnload() {
     if (this._offSync) this._offSync()
-    // 收起动画的定时器：卸载后不该再回调 setData。
+    // 收起动画 / 长按计时 / 拖拽校量的定时器：卸载后不该再回调 setData。
     this._clearGaugeTimer()
+    this._clearStepPress()
     this._syncUnloadGuard()
   },
 
@@ -631,23 +437,186 @@ Page({
     this._refreshStepAxis()
   },
 
-  // ---- 阶段排序 --------------------------------------------------------------
+  // ---- 阶段排序（长按时长圆点拖拽） ------------------------------------------
+  //
+  // 左侧时间轴上按住某段的**时长圆点** 2s 不动 → 进入拖动态：其余卡片收成
+  // 「只剩标题」的一行，被按住那段的卡片整卡浮起跟手；松手按落点重排，
+  // 所有卡片一起展开。
+  //
+  // 为什么手柄放在轴点而不是卡片上：卡片里全是可拖控件（刻度轴、输入框、圆环），
+  // 在卡上起手会和它们抢手势；轴点是"段的把手"，语义也更直白——拖动的是这一
+  // 段在时间轴上的位置，不是卡里的内容。
+  //
+  // 为什么其余卡片收成标题行：拖拽要算落点、要让位，行高越小越齐，手指一滑
+  // 就是一行；收起后行高彼此相等，落点只需一排行距，不受卡片内容多少影响。
+  //
+  // 与页面滚动的分工：长按计时期间只观察（超过容差算滚动，直接放弃），
+  // 只有计时满 2s 才锁滚动（page-style overflow hidden）并开始跟手——
+  // 这样纵向拖动不再和滚动抢手势，也是当初退回 ↑↓ 按钮的根因。
+  // 拖动态里只有右侧卡片参与换位，起止时刻由 _refreshStepAxis 重算。
 
-  // 卡片内 ↑↓：与相邻阶段交换位置，保持同一阶段在视线上跟手（列表顺序即播放顺序）。
-  // 用上下移动按钮而不是拖动：纵向拖动与页面滚动手势冲突，且小程序无法阻止滚动抢占。
-  onMoveStep(e) {
-    const ds = e.currentTarget.dataset
-    const si = Number(ds.si)
-    const dir = Number(ds.dir)
-    const steps = this.data.groups[this.data.activeGroup].steps
-    const to = si + dir
-    if (!steps[si] || to < 0 || to >= steps.length || !dir) return
-    this._editActiveGroup((group, arr) => {
-      const moved = arr.splice(si, 1)[0]
-      arr.splice(to, 0, moved)
+  // 按下（左轴时长圆点）：只记录起点与计时，不进入拖动态（短触仍是单击开轴）。
+  onStepTouchStart(e) {
+    if (this.data.dragStep >= 0) return // 已在拖动态：忽略新的按下
+    const t = (e.touches && e.touches[0]) || (e.changedTouches && e.changedTouches[0]) || {}
+    const si = Number(e.currentTarget.dataset.si)
+    if (!this.data.groups[this.data.activeGroup].steps[si]) return
+    this._clearStepPress()
+    this._stepPress = { si, x: t.clientX || 0, y: t.clientY || 0 }
+    this._stepPressTimer = setTimeout(() => {
+      this._stepPressTimer = null
+      this._activateStepDrag()
+    }, STEP_DRAG_PRESS_MS)
+  },
+
+  // 移动：未激活时只看是否算滚动（超过容差 → 放弃计时，手势还给页面滚动）；
+  // 激活后纵向位移换算落点下标，并算出其余卡的让位。
+  onStepTouchMove(e) {
+    const t = (e.touches && e.touches[0]) || (e.changedTouches && e.changedTouches[0]) || {}
+    if (this.data.dragStep < 0) {
+      const press = this._stepPress
+      if (!press) return
+      const dx = (t.clientX || 0) - press.x
+      const dy = (t.clientY || 0) - press.y
+      if (dx * dx + dy * dy > STEP_DRAG_SLOP * STEP_DRAG_SLOP) this._clearStepPress()
+      return
+    }
+    // 跟手位移原样跟随手指，**不做行对齐**：对齐只作用于落点（换行判定），
+    // 若也钳到整行，手指连续移动时卡片会一格一格地跳（比帧率低更难受）。
+    const dy = (t.clientY || 0) - this._stepDragStartY
+    const from = this.data.dragStep
+    const hover = this._stepHoverAt(from, this._stepDragRange(from, dy))
+    // 落点没变：只有跟手位移变，其余卡片完全不动（--shift 不变）。
+    if (dy === this.data.stepDragY && hover === this.data.stepHover) return
+    const moved = hover !== this.data.stepHover
+    this.setData({
+      stepDragY: dy,
+      stepHover: moved ? hover : this.data.stepHover,
+      stepShift: moved ? this._stepShiftAt(from, hover) : this.data.stepShift,
     })
-    this._resetGauge()
-    if (wx.vibrateShort) wx.vibrateShort({ type: 'light' })
+    if (moved && wx.vibrateShort) wx.vibrateShort({ type: 'light' })
+  },
+
+  // 松手：未进入拖动态则什么都不做（计时器由 touchend 清掉）。
+  onStepTouchEnd() {
+    if (this.data.dragStep >= 0) {
+      this._commitStepDrag()
+      return
+    }
+    this._clearStepPress()
+  },
+
+  // 进入拖动态：只量被按住那段卡片的屏幕矩形（其余卡片收成标题行后位置由
+  // CSS 决定，不需要量）。量到就钉住它，量不到也照样进拖动态（跟手更重要）。
+  _activateStepDrag() {
+    const press = this._stepPress
+    if (!press || press.si < 0) return
+    const si = press.si
+    this._clearStepPress()
+    this._stepDragStartY = press.y
+    this._measureStepCard(si, (card) => {
+      this.setData({
+        dragStep: si,
+        stepDragY: 0,
+        stepShift: this._stepShiftAt(si, si),
+        stepHover: si,
+        // fixed 定位的 px 值：钉在按下瞬间的位置，跟手只叠加 translateY。
+        dragCardStyle: card
+          ? `top: ${card.top}px; left: ${card.left}px; width: ${card.width}px;`
+          : '',
+        pageScrollLocked: true,
+        gauge: null,
+        gaugeClosing: null,
+      })
+      if (wx.vibrateShort) wx.vibrateShort({ type: 'light' })
+    })
+  },
+
+  // 被拖卡的钳制位移：按"行距 × 可换行数"算上下界，卡片不会被拖出时间轴。
+  _stepDragRange(from, dy) {
+    const n = this.data.groups[this.data.activeGroup].steps.length
+    const pitch = rpxToPx(STEP_ROW_PITCH_RPX)
+    return clamp(dy, -from * pitch, (n - 1 - from) * pitch)
+  },
+
+  // 落点：位移除以行距 = 换了几行（四舍五入，过半个行距才算换行）。
+  // 行距是常量（收起态一行标题的高度，见 STEP_ROW_PITCH_RPX）：折叠后每行等高，
+  // 直接算就行，不必等测量——测量结果还受收起过渡中间态影响，反而会抖。
+  _stepHoverAt(from, dy) {
+    const n = this.data.groups[this.data.activeGroup].steps.length
+    const pitch = rpxToPx(STEP_ROW_PITCH_RPX)
+    return clamp(from + Math.round(dy / pitch), 0, n - 1)
+  },
+
+  // 其余卡的让位位移：被拖卡跨越的行整体挪一行，跨几行挪几行。
+  // 只动"被跨越"的那些行，其余为 0——这就是避让效果。
+  _stepShiftAt(from, hover) {
+    const n = this.data.groups[this.data.activeGroup].steps.length
+    const out = []
+    for (let i = 0; i < n; i++) out.push(0)
+    if (from === hover) return out
+    const pitch = rpxToPx(STEP_ROW_PITCH_RPX)
+    for (let i = 0; i < n; i++) {
+      if (i === from) continue
+      let shift = 0
+      if (from < hover && i > from && i <= hover) shift = -pitch
+      else if (from > hover && i >= hover && i < from) shift = pitch
+      out[i] = shift === 0 ? 0 : shift // -0 与 0 在严格比较/序列化里不同
+    }
+    return out
+  },
+
+  // 量单张卡片（被拖那张）的屏幕矩形。selectAll 后按 DOM 顺序取第 si 个：
+  // 微信的 selectAll 没有按 data 属性筛选的稳定写法，索引是唯一可靠映射。
+  _measureStepCard(si, done) {
+    if (typeof wx === 'undefined' || !wx.createSelectorQuery) {
+      done(null)
+      return
+    }
+    const query = wx.createSelectorQuery()
+    query.in(this)
+    query.selectAll('.tl-card').boundingClientRect()
+    query.exec((res) => {
+      const r = ((res && res[0]) || [])[si]
+      done(r ? { top: r.top, left: r.left, width: r.width } : null)
+    })
+  },
+
+  // 松手：按落点重排并落盘。先清拖动态（卡片归位、正文开始展开），再补滚。
+  _commitStepDrag() {
+    const from = this.data.dragStep
+    const to = this.data.stepHover
+    this._stepDragStartY = 0
+    if (from < 0) return
+    this.setData({
+      dragStep: -1,
+      stepDragY: 0,
+      stepShift: [],
+      stepHover: 0,
+      dragCardStyle: '',
+      pageScrollLocked: false,
+    })
+    if (to !== from) {
+      this._editActiveGroup((group, arr) => {
+        const moved = arr.splice(from, 1)[0]
+        arr.splice(to, 0, moved)
+      })
+      this._resetGauge()
+      if (wx.vibrateShort) wx.vibrateShort({ type: 'light' })
+    }
+    // 解锁滚动后补回原来的位置：page-style 撤掉 overflow 时部分基础库会把页面
+    // 滚回顶部。补在重排之后，视觉上是"卡片归位"而不是"页面跳一下"。
+    // 拖动态里用户滚不动，记下的位置不会过期。
+    const top = this._scrollTop || 0
+    if (top && typeof wx.pageScrollTo === 'function') wx.pageScrollTo({ scrollTop: top, duration: 0 })
+  },
+
+  _clearStepPress() {
+    if (this._stepPressTimer) {
+      clearTimeout(this._stepPressTimer)
+      this._stepPressTimer = null
+    }
+    this._stepPress = null
   },
 
   // ---- 刻度轴（圆环 = 参数，点开后在卡片下方展开轴） --------------------------
@@ -1192,6 +1161,327 @@ Page({
   },
 
   noop() {},
+
+  // ---- 预设（ADR-0038）：存为 / 应用，五级共用 ----
+  //
+  // 入口分布：
+  //   引脚级 → 顶部舞台「预设」钮
+  //   灯组级 → 灯组标题行「预设」
+  //   阶段级 → 阶段卡头（长按阶段卡才出，避免每张卡都塞一排小按钮）
+  //   灯效级 → 灯效磁贴面板里选中的那个灯效（存）/ 面板底部「应用灯效预设」
+  //
+  // _presetTarget 是面板打开时的上下文快照（{ si, li, slot }），
+  // 因为面板开着时页面 data 仍可能变（例如 autoSync 回调），套错位置代价高。
+
+  _openPreset(mode, scope, opts) {
+    const o = opts || {}
+    // 上下文快照只在这里定：调用方通过 opts.target 传，不先写 this._presetTarget
+    // 再调本函数（那样会被这里覆盖成 null）。
+    this._presetTarget = o.target || null
+    const labels = { device: '整机', pin: '引脚', group: '灯组', step: '阶段', effect: '灯效' }
+    const lv = labels[scope] || ''
+    this.setData({
+      presetOpen: true,
+      presetMode: mode,
+      presetScope: scope,
+      presetTitle: `${mode === 'save' ? '存为' : '应用'}${lv}预设`,
+      presetHint: o.hint || '',
+      // 存的时候先把当前载荷抓成快照，面板输入期间即使页面刷新也用这一份。
+      presetDraft: mode === 'save' ? o.payload || null : null,
+    })
+  },
+
+  // 顶部「预设」钮：存为 / 应用两个动作放同一个选择器里，
+  // 舞台顶栏只放一个钮（那里空间被返回钮和胶囊夹着，塞两个会挤）。
+  onOpenPinPresetMenu() {
+    const actions = this._deviceId
+      ? ['存为引脚预设', '应用引脚预设']
+      : ['存为引脚预设']
+    wx.showActionSheet({
+      itemList: actions,
+      success: (res) => {
+        if (res.tapIndex === 0) this.onOpenPinPresetSave()
+        else if (res.tapIndex === 1) this.onOpenPinPresetApply()
+      },
+    })
+  },
+
+  onOpenPinPresetSave() {
+    const pinConfig = this._currentPinConfig()
+    if (!pinConfig) return
+    this._openPreset('save', 'pin', {
+      payload: extractPreset('pin', pinConfig),
+      hint: `会把「${this.data.pinName}」的 ${this.data.groups.length} 个灯组与灯带开关存下来（不含名称/图片）。`,
+    })
+  },
+
+  onOpenPinPresetApply() {
+    this._openPreset('apply', 'pin', {
+      hint: `应用到「${this.data.pinName}」，覆盖该引脚当前的灯组与开关。`,
+    })
+  },
+
+  onOpenGroupPresetMenu() {
+    const actions = ['存为灯组预设', '应用灯组预设']
+    wx.showActionSheet({
+      itemList: actions,
+      success: (res) => {
+        if (res.tapIndex === 0) this.onOpenGroupPresetSave()
+        else if (res.tapIndex === 1) this.onOpenGroupPresetApply()
+      },
+    })
+  },
+
+  onOpenGroupPresetSave() {
+    const group = this._currentGroupStorage()
+    if (!group) return
+    this._openPreset('save', 'group', {
+      payload: extractPreset('group', group),
+      hint: '只存阶段序列；灯珠区间与名称留在本机，套用时保留目标组的。',
+    })
+  },
+
+  onOpenGroupPresetApply() {
+    this._openPreset('apply', 'group', {
+      hint: `覆盖「${this._currentGroupStorage().name}」的阶段列表，灯珠区间与名称不变。`,
+    })
+  },
+
+  // 阶段卡头的「⋯」：存/应用这一段。卡头已经挤了序号、名称输入、删除，
+  // 所以两个动作收进选择器（与顶部引脚级入口同一套交互）。
+  onOpenStepPresetMenu(e) {
+    const si = Number(e.currentTarget.dataset.si)
+    wx.showActionSheet({
+      itemList: ['存为阶段预设', '应用阶段预设'],
+      success: (res) => {
+        const fake = { currentTarget: { dataset: { si } } }
+        if (res.tapIndex === 0) this.onOpenStepPresetSave(fake)
+        else if (res.tapIndex === 1) this.onOpenStepPresetApply(fake)
+      },
+    })
+  },
+
+  // 阶段级：卡头按钮。存的是"这一段的时长+两层图层"。
+  onOpenStepPresetSave(e) {
+    const si = Number(e.currentTarget.dataset.si)
+    const steps = this.data.groups[this.data.activeGroup].steps
+    const step = steps[si]
+    if (!step) return
+    this._openPreset('save', 'step', {
+      target: { si },
+      payload: extractPreset('step', vmToStep(step)),
+      hint: '只存这一段的时长与两层图层；阶段名不随预设走。',
+    })
+  },
+
+  // 阶段级应用：默认追加到当前组末尾，满员则只能替换（ADR-0038 §5）。
+  onOpenStepPresetApply(e) {
+    const si = Number(e.currentTarget.dataset.si)
+    const steps = this.data.groups[this.data.activeGroup].steps
+    const full = steps.length >= LIMITS.stepsPerGroupMax
+    this._openPreset('apply', 'step', {
+      target: { si },
+      hint: full
+        ? `当前已有 ${LIMITS.stepsPerGroupMax} 个阶段（上限），应用后替换第 ${si + 1} 段。`
+        : '应用后追加到本组末尾。',
+    })
+  },
+
+  // 灯效级：从灯效磁贴面板进入（currentEffectId 是被编辑的那个）。
+  onOpenEffectPresetSave() {
+    const target = this.data.lightPickerTarget || this.data.effectPickerTarget
+    if (!target) return
+    const step = this.data.groups[this.data.activeGroup].steps[target.si]
+    const layer = step && step.layers && step.layers[target.li]
+    if (!layer || layer.empty) return
+    this._openPreset('save', 'effect', {
+      target: { si: target.si, li: target.li, slot: layer.slot },
+      payload: extractPreset('effect', { effect: layer.effect, params: fieldsToParams(layer.fields) }),
+      hint: '只存这一个图层的灯效与全部参数；槽位不变。',
+    })
+  },
+
+  onOpenEffectPresetApply() {
+    const target = this.data.effectPickerTarget
+    if (!target) return
+    this._openPreset('apply', 'effect', {
+      target: { si: target.si, li: target.li },
+      hint: '覆盖当前图层的灯效与参数。',
+    })
+  },
+
+  onClosePreset() {
+    this.setData({ presetOpen: false })
+  },
+
+  // 面板回传「存」：校验 → 落本机 → 提示。
+  onPresetSave(e) {
+    const { name, description } = e.detail || {}
+    const payload = this.data.presetDraft
+    const scope = this.data.presetScope
+    if (!payload) {
+      this.setData({ presetOpen: false })
+      return
+    }
+    const verr = validatePresetPayload(scope, payload)
+    if (verr) {
+      wx.showToast({ title: verr.message, icon: 'none' })
+      return
+    }
+    const entry = presetStore.addPreset({
+      scope,
+      name,
+      description,
+      payload,
+      schemaVersion: CONFIG_VERSION,
+      meta: { ledCount: this.data.ledCount, protocolVersion: '1.2', firmwareVersion: '' },
+    })
+    if (!entry) {
+      wx.showToast({ title: '预设过大，保存失败', icon: 'none' })
+      return
+    }
+    this.setData({ presetOpen: false })
+    if (wx.vibrateShort) wx.vibrateShort({ type: 'light' })
+    wx.showToast({ title: '已存为本机预设', icon: 'none' })
+  },
+
+  // 面板回传「应用」：版本/结构校验 → 套到目标 → 落盘下发。
+  onPresetApply(e) {
+    const preset = e.detail && e.detail.preset
+    if (!preset) return
+    this._applyPresetToPage(preset)
+  },
+
+  // 套用本体：按 scope 分派。所有分支最后都收敛到 _markDirty（落盘 + 下发），
+  // 与普通编辑同一条链路——预设不是另一套写入口。
+  _applyPresetToPage(preset) {
+    const scope = preset.scope
+    if (preset.schemaVersion > CONFIG_VERSION) {
+      wx.showToast({ title: '预设来自更新版本的小程序，请先升级', icon: 'none' })
+      return
+    }
+    const verr = validatePresetPayload(scope, preset.payload)
+    if (verr) {
+      wx.showToast({ title: verr.message, icon: 'none' })
+      return
+    }
+    const target = this._presetTarget || {}
+
+    if (scope === 'pin') {
+      const ledCount = this.data.ledCount
+      const clamped = describeClamped(preset.payload.groups || [], ledCount)
+      const next = applyPreset('pin', this._currentPinConfig(), preset.payload, { pin: this.data.pin, ledCount })
+      if (!next) return
+      this.setData({ presetOpen: false })
+      this._loadFromStorageModel(next)
+      wx.showToast({
+        title: clamped.length ? `已应用（灯珠区间已收窄：${clamped[0]}）` : '已应用引脚预设',
+        icon: 'none',
+      })
+      return
+    }
+
+    if (scope === 'group') {
+      const group = this._currentGroupStorage()
+      if (!group) return
+      const next = applyPreset('group', group, preset.payload)
+      // 只换当前组的阶段：其他组的灯珠区间/阶段原样保留（整条引脚不动）。
+      const groups = this.data.groups.slice()
+      groups[this.data.activeGroup] = groupToVM(next, this.data.activeGroup)
+      this._clearGaugeTimer()
+      this.setData({ presetOpen: false, groups, gauge: null, gaugeClosing: null })
+      this.setData({
+        ledCells: this._buildLedCells(
+          groups[this.data.activeGroup],
+          this.data.ledCount,
+          this._computeOccupied(this.data.activeGroup),
+          null
+        ),
+      })
+      this._refreshStepAxis()
+      this._markDirty()
+      wx.showToast({ title: '已应用灯组预设', icon: 'none' })
+      return
+    }
+
+    if (scope === 'effect') {
+      const p = preset.payload
+      this._editActiveGroup((group, steps) => {
+        const si = target.si
+        const step = steps[si]
+        if (!step) return
+        const layers = step.layers.slice()
+        // 落目标槽位：优先用面板打开时记的 li；该槽若空则用它的 slot。
+        const li = Number.isInteger(target.li) ? target.li : 0
+        const slot = layers[li] && !layers[li].empty ? layers[li].slot : li
+        layers[slot] = makeLayer(p.effect, p.params, layerLid(slot), slot)
+        steps[si] = Object.assign({}, step, { layers })
+      })
+      this.setData({ presetOpen: false, effectPickerOpen: false, effectPickerTarget: null })
+      wx.showToast({ title: '已应用灯效预设', icon: 'none' })
+      return
+    }
+
+    if (scope === 'step') {
+      const p = preset.payload
+      const stepsCount = this.data.groups[this.data.activeGroup].steps.length
+      const full = stepsCount >= LIMITS.stepsPerGroupMax
+      const si = full ? (Number.isInteger(target.si) ? target.si : stepsCount - 1) : stepsCount
+      // 阶段载荷的图层次是 {slot, effect, params}（Storage 形状），
+      // 页面 VM 要的是 makeLayer 产出的 { fields, ringFields, … }——必须过
+      // groupToVM 同一套转换，不能把 storage 图层直接塞进 VM。
+      const built = stepPayloadToVM(applyPreset('step', null, p, { name: stageDefaultName(si) }))
+      this._editActiveGroup((group, steps) => {
+        if (full) steps[si] = Object.assign(built, { sid: steps[si].sid })
+        else steps.push(built)
+      })
+      this.setData({ presetOpen: false })
+      this._resetGauge()
+      wx.showToast({ title: full ? '已替换该阶段' : '已追加阶段', icon: 'none' })
+      return
+    }
+
+    wx.showToast({ title: '该级别需在对应页面应用', icon: 'none' })
+  },
+
+  // 当前引脚的 Storage 模型（不含页面 VM 字段）：存预设与套用都以它为准。
+  _currentPinConfig() {
+    if (!this._deviceId) return null
+    return {
+      pin: this.data.pin,
+      configured: true,
+      name: this.data.pinName,
+      power: this.data.power,
+      img: this.data.img,
+      groups: this.data.groups.map(vmToGroup),
+    }
+  },
+
+  _currentGroupStorage() {
+    const g = this.data.groups[this.data.activeGroup]
+    return g ? vmToGroup(g) : null
+  },
+
+  // 把一份完整的引脚 Storage 模型灌回页面（预设套用后的统一入口）。
+  _loadFromStorageModel(pinModel) {
+    const groups = (pinModel.groups || []).slice(0, LIMITS.groupsPerPinMax).map((g, i) => groupToVM(g, i))
+    this._clearGaugeTimer()
+    this.setData({
+      pinName: pinModel.name || `引脚 ${this.data.pin + 1}`,
+      img: pinModel.img || '',
+      power: pinModel.power !== false,
+      groups: groups.length ? groups : [defaultGroup('灯组 1')],
+      activeGroup: 0,
+      gauge: null,
+      gaugeClosing: null,
+      dragging: false,
+      dragRange: null,
+      inCancelZone: false,
+    })
+    this.setData({ ledCells: this._buildLedCells(this.data.groups[0], this.data.ledCount, this._computeOccupied(0), null) })
+    this._refreshStepAxis()
+    this._markDirty()
+  },
 
   // ---- 步骤/图层编辑 ----------------------------------------------------------
 

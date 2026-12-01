@@ -884,3 +884,32 @@
   background: var(--bt-color-bg-input);
   color: var(--bt-color-label);
 }
+
+/* ===== 「引脚」标题行 + 整机预设入口 =====
+   标题行沿用全局 .bt-section-title 的排版（字号/颜色/左边距），这里只把
+   单行文字改成两端对齐的一行：左边标题、右边「预设」钮。
+   按钮形态与引脚页的 group-head__preset 同款（胶囊灰底），五级入口长得一致。 */
+
+.home-section {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.home-section__label {
+  flex: 1;
+  min-width: 0;
+}
+
+.home-section__preset {
+  flex: 0 0 auto;
+  height: 56rpx;
+  padding: 0 24rpx;
+  margin-right: 40rpx;
+  border-radius: var(--bt-radius-pill);
+  background: var(--bt-color-bg-input);
+  color: var(--bt-color-label-secondary);
+  font-size: 24rpx;
+  line-height: 56rpx;
+  font-weight: 600;
+}

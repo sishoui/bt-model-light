@@ -1,6 +1,7 @@
 <!-- 悬浮 Dock（design.md §7.0）：毛玻璃胶囊，左右两个 Tab。
-     selected 由各 Tab 页 onShow 时经 getTabBar().setData 同步（自定义 tabBar 惯例）。 -->
-<view class="dock-wrap bt-tokens">
+     selected 由各 Tab 页 onShow 时经 getTabBar().setData 同步（自定义 tabBar 惯例）。
+     hidden：弹层打开时页面把它置真——Dock 在 page 之外，页面遮罩盖不住它。 -->
+<view class="dock-wrap bt-tokens {{hidden ? 'dock-wrap--hidden' : ''}}">
   <view class="dock">
     <view
       class="dock__item {{selected === 0 ? 'dock__item--on' : ''}}"

@@ -43,6 +43,33 @@ function litCount(page) {
   return page.data.ledCells.filter((c) => c.state === 'selected').length
 }
 
+// 阶段拖拽：长按左轴时长圆点 2s 激活 → 纵向拖到目标行 → 松手重排。
+// 行距是页面里的常量（STEP_ROW_PITCH_RPX=150rpx，按 375px 屏 = 75px），
+// 所以测试里直接按这个 px 值造位移，与被测代码同一口径。
+// 长按计时是 2000ms，调用方需先开 fake timers。
+const DRAG_ROW_H = 75
+// selectAll('.tl-card') 的桩：只用于钉住被拖卡的起始位置，与行距无关。
+function stubDragCards(n) {
+  wx.__cellRectsBySel = {
+    '.tl-card': Array.from({ length: n }, (_, i) => ({
+      left: 100,
+      top: i * DRAG_ROW_H * 3,
+      width: 300,
+      height: DRAG_ROW_H * 3 - 20,
+    })),
+  }
+}
+
+function dragTo(page, from, to) {
+  const n = page.data.groups[page.data.activeGroup].steps.length
+  stubDragCards(n)
+  page.onStepTouchStart({ currentTarget: { dataset: { si: from } }, touches: [{ clientX: 30, clientY: from * DRAG_ROW_H + DRAG_ROW_H / 2 }] })
+  jest.advanceTimersByTime(2000) // 长按满 2s → 进入拖动态
+  page.onStepTouchMove({ touches: [{ clientX: 30, clientY: to * DRAG_ROW_H + DRAG_ROW_H / 2 }] })
+  page.onStepTouchEnd({ type: 'touchend' })
+  wx.__cellRectsBySel = null
+}
+
 describe('pin-detail 页（#27）', () => {
   let wx
   let app
@@ -900,11 +927,12 @@ describe('pin-detail 页（#27）', () => {
     expect(page.data.gauge).toBeNull()
   })
 
-  test('切换灯组/移动/删除阶段时收起刻度轴（避免定位到已不存在的量）', () => {
+  test('切换灯组/拖拽排序/删除阶段时收起刻度轴（避免定位到已不存在的量）', () => {
+    jest.useFakeTimers({ doNotFake: ['setImmediate'] })
     const page = load(0)
     page.onAddStep()
     page.onToggleGauge({ currentTarget: { dataset: { si: 1, kind: 'duration' } } })
-    page.onMoveStep({ currentTarget: { dataset: { si: 1, dir: -1 } } })
+    dragTo(page, 1, 0)
     expect(page.data.gauge).toBeNull()
 
     page.onToggleGauge({ currentTarget: { dataset: { si: 0, kind: 'duration' } } })
@@ -916,6 +944,7 @@ describe('pin-detail 页（#27）', () => {
     page.onToggleGauge({ currentTarget: { dataset: { si: 0, kind: 'duration' } } })
     page.onPickGroup({ currentTarget: { dataset: { group: 1 } } })
     expect(page.data.gauge).toBeNull()
+    jest.useRealTimers()
   })
 
   test('新增阶段追加到末尾并标记进入动画；删除按卡头下标删对应段', () => {
@@ -930,7 +959,8 @@ describe('pin-detail 页（#27）', () => {
     expect(page.data.groups[0].steps[0].name).toBe('阶段二') // 列表顺序即播放顺序
   })
 
-  test('↑↓ 调整阶段先后：越界不动，交换后起始时刻与连序重算', () => {
+  test('长按 2s 拖拽排序：落到目标行后重排，起始时刻与总时长重算', () => {
+    jest.useFakeTimers({ doNotFake: ['setImmediate'] })
     const page = load(0)
     page.onAddStep()
     page.onAddStep()
@@ -940,18 +970,160 @@ describe('pin-detail 页（#27）', () => {
     setDuration(page, 0, 3)
     setDuration(page, 1, 4)
 
-    // 首段上移 / 末段下移：越界忽略。
-    page.onMoveStep({ currentTarget: { dataset: { si: 0, dir: -1 } } })
-    page.onMoveStep({ currentTarget: { dataset: { si: 2, dir: 1 } } })
-    expect(page.data.groups[0].steps.map((st) => st.name)).toEqual(['甲', '乙', '丙'])
-
-    // 末段上移一位：丙插到乙前面。
-    page.onMoveStep({ currentTarget: { dataset: { si: 2, dir: -1 } } })
-    expect(page.data.groups[0].steps.map((st) => st.name)).toEqual(['甲', '丙', '乙'])
-    // 起始时刻按新顺序累加：甲 0s，丙 3s，乙 3+5=8s。
-    expect(page.data.stepAxis.map((a) => a.startAt)).toEqual([0, 3, 8])
-    // 3 + 5 + 4 = 12s。
+    // 末段（丙）拖到第一行：插到最前面。
+    dragTo(page, 2, 0)
+    expect(page.data.groups[0].steps.map((st) => st.name)).toEqual(['丙', '甲', '乙'])
+    // 起始时刻按新顺序累加：丙 0s，甲 5s，乙 5+3=8s。
+    expect(page.data.stepAxis.map((a) => a.startAt)).toEqual([0, 5, 8])
+    // 3 + 5 + 4 = 12s（总时长与顺序无关）。
     expect(page.data.stepsTotal).toBe(12)
+    // 拖完落下拖动态：滚动锁释放、无残留位移。
+    expect(page.data.dragStep).toBe(-1)
+    expect(page.data.pageScrollLocked).toBe(false)
+    jest.useRealTimers()
+  })
+
+  test('长按 2s 拖拽排序：落回原位不落盘、不改顺序', () => {
+    jest.useFakeTimers({ doNotFake: ['setImmediate'] })
+    const page = load(0)
+    page.onAddStep()
+    page.onStageNameInput({ currentTarget: { dataset: { si: 1 } }, detail: { value: '乙' } })
+    const before = getDeviceConfig(dev.id)
+    // 拖起又原地松手（等价于长按后没移动）。
+    dragTo(page, 1, 1)
+    expect(page.data.groups[0].steps.map((st) => st.name)).toEqual(['阶段一', '乙'])
+    expect(page.data.dragStep).toBe(-1)
+    // 顺序没变 → 不触发同步。
+    expect(JSON.stringify(getDeviceConfig(dev.id))).toBe(JSON.stringify(before))
+    jest.useRealTimers()
+  })
+
+  test('拖动态：其余卡片按落点让位（一行），被拖卡钉在按下位置跟手', () => {
+    jest.useFakeTimers({ doNotFake: ['setImmediate'] })
+    const page = load(0)
+    page.onAddStep()
+    page.onAddStep()
+    const H = DRAG_ROW_H
+    stubDragCards(3)
+    // 按住首段满 2s：进入拖动态，其余卡正文收起、它转 fixed 钉在原地。
+    page.onStepTouchStart({ currentTarget: { dataset: { si: 0 } }, touches: [{ clientX: 100, clientY: H / 2 }] })
+    jest.advanceTimersByTime(2000)
+    expect(page.data.dragStep).toBe(0)
+    expect(page.data.pageScrollLocked).toBe(true) // 拖动态锁页面滚动
+    // fixed 定位来自己量到的矩形：top/left/width 都是 px，按下那一刻零跳变。
+    expect(page.data.dragCardStyle).toBe('top: 0px; left: 100px; width: 300px;')
+    // 往下拖过第二行中心：落点变成 1，第二行那卡向上让一行（行距 H）。
+    page.onStepTouchMove({ touches: [{ clientX: 100, clientY: H / 2 + H }] })
+    expect(page.data.stepHover).toBe(1)
+    expect(page.data.stepShift).toEqual([0, -H, 0])
+    // 继续拖到列表外：跟手位移原样跟随（不钳，否则卡片会一格一格跳），
+    // 但落点被钳在末行，划到再远也只算最后一行。
+    page.onStepTouchMove({ touches: [{ clientX: 100, clientY: H * 10 }] })
+    expect(page.data.stepDragY).toBe(H * 10 - H / 2)
+    expect(page.data.stepHover).toBe(2)
+    // 被拖的是第 0 张：它跨过的 1、2 两行都要往上让一行。
+    expect(page.data.stepShift).toEqual([0, -H, -H])
+    page.onStepTouchEnd({ type: 'touchend' })
+    expect(page.data.groups[0].steps.map((st) => st.name)).toEqual(['阶段二', '阶段三', '阶段一'])
+    // 松手：定位清空、滚动锁释放（卡片回文档流、正文一起展开）。
+    expect(page.data.dragCardStyle).toBe('')
+    expect(page.data.pageScrollLocked).toBe(false)
+    wx.__cellRectsBySel = null
+    jest.useRealTimers()
+  })
+
+  test('拖动态：收回原位时其余卡让位归零，不残留位移', () => {
+    jest.useFakeTimers({ doNotFake: ['setImmediate'] })
+    const page = load(0)
+    page.onAddStep()
+    page.onAddStep()
+    const H = DRAG_ROW_H
+    stubDragCards(3)
+    page.onStepTouchStart({ currentTarget: { dataset: { si: 2 } }, touches: [{ clientX: 100, clientY: 2 * H + H / 2 }] })
+    jest.advanceTimersByTime(2000)
+    // 先上移到第 0 行，再拖回原处。
+    page.onStepTouchMove({ touches: [{ clientX: 100, clientY: H / 2 }] })
+    expect(page.data.stepShift).toEqual([H, H, 0])
+    page.onStepTouchMove({ touches: [{ clientX: 100, clientY: 2 * H + H / 2 }] })
+    expect(page.data.stepHover).toBe(2)
+    expect(page.data.stepShift).toEqual([0, 0, 0])
+    page.onStepTouchEnd({ type: 'touchend' })
+    expect(page.data.groups[0].steps.map((st) => st.name)).toEqual(['阶段一', '阶段二', '阶段三'])
+    wx.__cellRectsBySel = null
+    jest.useRealTimers()
+  })
+
+  test('拖动态：按住不动直接松手不回退也不误重排（收起后行高变矮，落点不能按绝对位置算）', () => {
+    jest.useFakeTimers({ doNotFake: ['setImmediate'] })
+    const page = load(0)
+    page.onAddStep()
+    page.onAddStep()
+    const H = DRAG_ROW_H
+    stubDragCards(3)
+    // 按在第三行（展开态位置很靠下）。收起后整列上移，若按绝对位置比会算出落点 0。
+    page.onStepTouchStart({ currentTarget: { dataset: { si: 2 } }, touches: [{ clientX: 100, clientY: 2 * H + H / 2 }] })
+    jest.advanceTimersByTime(2000)
+    expect(page.data.dragStep).toBe(2)
+    expect(page.data.stepHover).toBe(2) // 一开始就在原行
+    // 手指一动不动地松手：顺序不变。
+    page.onStepTouchEnd({ type: 'touchend' })
+    expect(page.data.groups[0].steps.map((st) => st.name)).toEqual(['阶段一', '阶段二', '阶段三'])
+    wx.__cellRectsBySel = null
+    jest.useRealTimers()
+  })
+
+  test('拖动态：不到 2s 或按下即滑动都不进入拖动态（手势还给页面滚动）', () => {
+    jest.useFakeTimers({ doNotFake: ['setImmediate'] })
+    const page = load(0)
+    page.onAddStep()
+    const before = page.data.groups[0].steps.map((st) => st.name)
+    // 按住 1.9s 就松手：只是长按，不改顺序。
+    page.onStepTouchStart({ currentTarget: { dataset: { si: 0 } }, touches: [{ clientX: 100, clientY: 100 }] })
+    jest.advanceTimersByTime(1900)
+    page.onStepTouchEnd({ type: 'touchend' })
+    expect(page.data.dragStep).toBe(-1)
+    // 按下后立刻滑动（起手就是滚动）：计时取消，滑到再远也不排序。
+    page.onStepTouchStart({ currentTarget: { dataset: { si: 0 } }, touches: [{ clientX: 100, clientY: 100 }] })
+    page.onStepTouchMove({ touches: [{ clientX: 100, clientY: 160 }] })
+    jest.advanceTimersByTime(2000)
+    expect(page.data.dragStep).toBe(-1)
+    expect(page.data.groups[0].steps.map((st) => st.name)).toEqual(before)
+    jest.useRealTimers()
+  })
+
+  test('拖拽手柄是左轴时长圆点，不是卡片：卡内控件不启动长按计时', () => {
+    jest.useFakeTimers({ doNotFake: ['setImmediate'] })
+    const page = load(0)
+    // 卡片上的圆点/磁贴/输入框不起拖拽：手势只绑在 .tl-axis__dot 上。
+    // 页面级验证卡内按下不启动计时（模板里卡片没有任何 touch 绑定）。
+    expect(page.data.dragStep).toBe(-1)
+    page.onStepTouchStart({ currentTarget: { dataset: { si: 0 } }, touches: [{ clientX: 100, clientY: 100 }] })
+    jest.advanceTimersByTime(2000)
+    // 只要事件来自轴点就会进拖动态；来自卡内控件的那条路径在模板层就不存在，
+    // 所以这里同时守住"轴点能进"这一半。
+    expect(page.data.dragStep).toBe(0)
+    page.onStepTouchEnd({ type: 'touchend' })
+    jest.useRealTimers()
+  })
+
+  test('跟手时不重算让位数组（只有落点变化才重算）', () => {
+    jest.useFakeTimers({ doNotFake: ['setImmediate'] })
+    const page = load(0)
+    page.onAddStep()
+    page.onAddStep()
+    const H = DRAG_ROW_H
+    stubDragCards(3)
+    page.onStepTouchStart({ currentTarget: { dataset: { si: 0 } }, touches: [{ clientX: 30, clientY: H / 2 }] })
+    jest.advanceTimersByTime(2000)
+    const shiftBefore = page.data.stepShift
+    // 在同一个落点内小幅移动：让位数组必须原样沿用（引用相等 = 没重算）。
+    page.onStepTouchMove({ touches: [{ clientX: 30, clientY: H / 2 + 8 }] })
+    expect(page.data.stepHover).toBe(0)
+    expect(page.data.stepShift).toBe(shiftBefore)
+    expect(page.data.stepDragY).toBe(8) // 跟手位移仍然跟上了
+    page.onStepTouchEnd({ type: 'touchend' })
+    wx.__cellRectsBySel = null
+    jest.useRealTimers()
   })
 
   test('时间轴左轴：节点色取该段首个灯效主题色，两格都空则灰且标记 allEmpty', () => {

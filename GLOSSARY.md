@@ -62,6 +62,10 @@ Single-context glossary for `bt-model-light`. Terms here are the canonical vocab
 | 用户配置页 (Profile page) | `pages/profile`：底部第二 Tab 内容 = 账号卡（微信登录/头像/昵称）+ 数据卡（设备数/云端同步）+ 设置 + 设备固件升级 + 关于 + 帮助。取代原「我的」页（ADR-0035）。 | "我的页","个人中心" |
 | 灯组编辑 (Group editor) | The in-page editing area under the selected group on the pin detail page. | — |
 | 修改即推送 (Auto sync) | 编辑即写 Storage，并经 `autoSync` 500ms 防抖下发固件（`WRITE_CONFIG` + `APPLY`）；无保存按钮（取代"保存"，见 ADR-0023 现状注记）。 | "保存" |
+| 预设 (Preset) | 可存下并复用的一段配置，五级粒度与数据模型同构：整机 / 引脚 / 灯组 / 阶段 / 灯效（`scope`）。ADR-0038。 | "模板","方案" |
+| 本机预设 (Local preset) | 只存在本机 Storage（`bt_presets_local`）的预设，不登录、不联网也能存与套用。是「存为预设」的唯一落点。 | "草稿" |
+| 预设广场 (Preset gallery) | 服务端 `presets` 表里的公开预设：浏览/搜索/套用/举报；提交需微信登录，下架由管理后台操作。ADR-0038。 | "社区","分享广场" |
+| 套用 (Apply preset) | 把预设写进目标配置：覆盖为主，阶段/灯效可追加；灯组预设不带灯珠区间，区间由目标组决定（超出则钳制到目标灯珠数）。 | "导入","载入" |
 | 同步状态 (Sync state) | 引脚配置详情页顶部状态条：同步中 / 已同步 / 仅本机（未连接）/ 同步失败。 | "保存状态" |
 
 ## Backend / account

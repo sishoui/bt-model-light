@@ -101,7 +101,13 @@
        设备关机（整机开关 off，ADR-0032）→ 整列置灰且不可操作。
        卡片就是一块图：名称/灯组数压在图上，不占额外高度。 -->
   <block wx:if="{{pins.length}}">
-    <view class="bt-section-title">引脚</view>
+    <!-- 「引脚」标题行右侧是整机预设入口：整机级是五级里唯一没有"所在内容块"的一级
+         （其余四级各贴在引脚/灯组/阶段/灯效旁边），而只挂在舞台长按里不可发现。
+         位置语义与引脚页顶部「预设」钮一致：都是"这个设备/引脚"的操作。 -->
+    <view class="bt-section-title home-section">
+      <text class="home-section__label">引脚</text>
+      <view class="home-section__preset bt-pressable" bindtap="onOpenDevicePresetMenu">预设</view>
+    </view>
     <view class="pin-grid">
       <view
         wx:for="{{pins}}"
@@ -195,3 +201,18 @@
     </view>
   </view>
 </view>
+
+<!-- 整机预设面板（ADR-0038）：入口在舞台长按菜单里。
+     与引脚页共用同一个组件；scope=device 时载荷是 8 个引脚 + 整机亮度。
+     draft 让面板顶部画出当前配置的实时预览（存之前先看对不对）。 -->
+<preset-sheet
+  visible="{{presetOpen}}"
+  mode="{{presetMode}}"
+  scope="device"
+  title="{{presetTitle}}"
+  hint="{{presetHint}}"
+  draft="{{presetDraft}}"
+  bindsave="onPresetSave"
+  bindapply="onPresetApply"
+  bindclose="onClosePreset"
+/>

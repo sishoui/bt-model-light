@@ -3,8 +3,15 @@
      → 竖向时间轴（左轴圆点管时长，右侧每段一张卡片）。卡片里图层纵向排列：
      数值参数是细边圆环，环长与环下文字都是 1-100% 的百分比；点环在该图层卡片内
      展开一行数字轴拖值（环同步走）。枚举参数不占圆环，整行一排选项卡直接换档。
-     卡头的灯效方块开磁贴面板换灯效。列表顺序即播放顺序，段内 ↑↓ 调整先后。
+     卡头的灯效方块开磁贴面板换灯效。列表顺序即播放顺序，长按卡片 2s 拖拽排序。
      修改即推送（autoSync 防抖下发），无保存按钮。 -->
+
+<!-- 拖拽排序期间锁页面滚动：纵向拖动与滚动共用同一个手势，不锁就会被滚动抢走
+     （ADR-0027 当初因此退回 ↑↓ 按钮）。page-meta 必须放在页面第一个节点；
+     page-style 只在拖动态写 overflow:hidden，平时是空串 → 页面照常滚动。
+     解锁后按 onPageScroll 记下的位置滚回原处（部分基础库会重置滚动位置）。 -->
+<page-meta page-style="{{pageScrollLocked ? 'overflow: hidden;' : ''}}" />
+
 <view class="page">
   <!-- 模拟提示条：沉浸式下是页面第一个节点，挂在胶囊下沿之下（bannerTop），
        否则整条会被右上角胶囊压住。 -->
@@ -19,12 +26,16 @@
     <!-- 渐变压暗：压住顶部返回钮与底部的名称/开关 -->
     <view wx:if="{{img}}" class="pin-stage__scrim"></view>
 
-    <!-- 顶栏：返回钮与右上角胶囊同一行（navTop 由 onLoad 量好内联）。
-         悬浮玻璃圆钮——压在浅图/深图上都读得清。 -->
-    <view class="pin-stage__nav" style="top: {{navTop}}px;">
+    <!-- 顶栏：返回钮与右上角胶囊同一行（几何由 onLoad 量好内联）。
+         right 必须用 navRight（屏宽 − 胶囊左沿）而不是设计边距：「预设」钮与原生
+         胶囊在同一水平带，贴着右沿会被胶囊整块盖住（点了像没反应）。
+         右侧「预设」钮：整页唯一的一对引脚级入口（存为 / 应用），
+         灯组/阶段/灯效级入口各自贴在那几块内容旁边。 -->
+    <view class="pin-stage__nav" style="top: {{navTop}}px; right: {{navRight}}px;">
       <view class="pin-stage__back bt-pressable" bindtap="onNavBack">
         <view class="pin-stage__back-arrow"></view>
       </view>
+      <view class="pin-stage__preset bt-pressable" bindtap="onOpenPinPresetMenu">预设</view>
     </view>
 
     <!-- 无图占位：与首页同款灯泡 -->
@@ -69,6 +80,7 @@
   <view wx:if="{{groups.length}}" class="group-head">
     <text class="group-head__title">灯组</text>
     <text class="group-head__count">{{groups.length}}/{{groupsPerPinMax}}</text>
+    <view class="group-head__preset bt-pressable" bindtap="onOpenGroupPresetMenu">预设</view>
     <view class="group-head__config bt-pressable" bindtap="onOpenGroupConfig">配置</view>
   </view>
   <view wx:if="{{groups.length}}" class="group-row">
@@ -102,10 +114,20 @@
   </view>
 
   <!-- 竖向时间轴：左列是轴（圆点 = 阶段时长，点它展开时长刻度轴；环色 = 该段首个
-       灯效主题色），右侧每段一张卡片。列表顺序即播放顺序，↑↓ 调整先后。
+       灯效主题色），右侧每段一张卡片。列表顺序即播放顺序：长按卡片 2s 进入拖动态
+       （其余卡片缩小让位），上下拖动卡片到目标位置，松手重排并落盘。
        卡片里的图层纵向排列，每个可调参数是一枚细边圆环：环长 = 当前值比例，
        点开后在该卡片下方展开刻度轴，拖轴实时改值（环同步走）。 -->
-  <view class="timeline">
+  <!-- 跟手位移 --drag-y 挂在**容器**上，被拖卡靠 CSS 变量继承读到。
+       为什么不挂在卡片自己的 style 上：模板里同一处表达式对所有迭代项共同依赖，
+       style 里引用一次 stepDragY，每帧 setData 就要把每张卡的样式字符串都重算
+       一遍——开销与阶段数成正比，这正是拖拽"发涩"的根因。
+       挂容器后一帧只 diff 一个节点，卡片数再多也不影响。
+       其余卡的让位 --shift 只在落点变化时改（rare），留在各自 style 上。 -->
+  <view
+    class="timeline {{dragStep >= 0 ? 'timeline--dragging' : ''}}"
+    style="--drag-y: {{dragStep >= 0 ? stepDragY : 0}}px;"
+  >
     <view
       wx:for="{{groups[activeGroup].steps}}"
       wx:key="sid"
@@ -113,24 +135,42 @@
       wx:for-index="si"
       class="tl-row"
     >
-      <!-- 左轴：起始时刻 + 时长圆点 + 连线（末段不画线） -->
+      <!-- 左轴：起始时刻 + 时长圆点 + 连线（末段不画线）。
+           长按 2s 拖拽排序的**手柄就是这枚圆点**：它代表"这一段"，拖动的是段在
+           时间轴上的位置。放在这里而不是卡片上——卡片里全是可拖控件（刻度轴、
+           输入框、圆环），在卡上起手会和它们抢手势。
+           单击仍走 onToggleGauge（展开时长轴）；长按计时由 touchend 判定，
+           短触不进入拖动态。激活后锁页面滚动（page-style overflow hidden），
+           后续 touchmove 不再传给滚动。 -->
       <view class="tl-axis">
         <text class="tl-axis__time">{{stepAxis[si].startAt}}s</text>
         <view
-          class="tl-axis__dot {{gauge && gauge.kind === 'duration' && gauge.si === si ? 'tl-axis__dot--on' : ''}}"
+          class="tl-axis__dot {{gauge && gauge.kind === 'duration' && gauge.si === si ? 'tl-axis__dot--on' : ''}} {{dragStep === si ? 'tl-axis__dot--drag' : ''}}"
           style="{{stepAxis[si].color ? 'border-color: ' + stepAxis[si].color + ';' : ''}}"
           data-si="{{si}}"
           data-kind="duration"
-          bindtap="onToggleGauge"
+          bindtouchstart="onStepTouchStart"
+          bindtouchmove="onStepTouchMove"
+          bindtouchend="onStepTouchEnd"
+          bindtouchcancel="onStepTouchEnd"
+          catchtap="onToggleGauge"
+          bindlongpress="noop"
         ><text class="tl-axis__duration">{{step.duration}}</text></view>
         <view wx:if="{{si < groups[activeGroup].steps.length - 1}}" class="tl-axis__line"></view>
       </view>
 
+      <!-- 阶段卡片：拖拽态里**所有**卡片正文收成零高，只剩卡头那一行（列表变成
+           一串等高的标题行），被拖那段的卡片再转 fixed 整卡浮起跟手——它那一行
+           只剩轴点，不留空槽。松手一起展开回原样。
+           style 里只放 --shift（让位，落点变化时才改）。跟手位移 --drag-y 由
+           外层 .timeline 注入、被拖卡继承——见容器上的注释，别挪回来。 -->
       <view
-        class="tl-card {{enterIndex === si ? 'tl-card--enter' : ''}}"
-        style="--row-delay: {{si * 40}}ms;"
+        class="tl-card {{enterIndex === si ? 'tl-card--enter' : ''}} {{dragStep === si ? 'tl-card--drag' : ''}} {{dragStep >= 0 && dragStep !== si ? 'tl-card--collapsed' : ''}}"
+        style="{{dragStep === si ? dragCardStyle : ''}} --row-delay: {{si * 40}}ms; --shift: {{stepShift[si] || 0}}px;"
       >
-        <!-- 卡头：序号 + 名称输入 + 上移/下移 + 删除阶段（仅 1 段时不给删） -->
+        <!-- 卡头：序号 + 名称输入 + 删除阶段（仅 1 段时不给删）。
+             拖动态里它是唯一保留的一行——所以收起时高度必须自己撑住，
+             不能随正文一起缩到零。 -->
         <view class="tl-card__head">
           <text class="tl-card__no">{{si + 1}}</text>
           <input
@@ -141,18 +181,13 @@
             data-si="{{si}}"
             bindinput="onStageNameInput"
           />
+          <!-- 阶段级预设：存/应用这一段（时长 + 两层图层）。点开是选择器，
+               卡头已经挤了三样东西，放不下两个独立钮。 -->
           <view
-            class="tl-card__move {{si === 0 ? 'tl-card__move--off' : ''}}"
+            class="tl-card__preset"
             data-si="{{si}}"
-            data-dir="-1"
-            catchtap="onMoveStep"
-          >↑</view>
-          <view
-            class="tl-card__move {{si === groups[activeGroup].steps.length - 1 ? 'tl-card__move--off' : ''}}"
-            data-si="{{si}}"
-            data-dir="1"
-            catchtap="onMoveStep"
-          >↓</view>
+            catchtap="onOpenStepPresetMenu"
+          >⋯</view>
           <view
             wx:if="{{groups[activeGroup].steps.length > 1}}"
             class="tl-card__del"
@@ -161,202 +196,210 @@
           >✕</view>
         </view>
 
-        <!-- 图层：纵向一列（背景 / 动效固定两槽）。空槽只有一行「＋ 添加背景/动效」，
-             点它在该槽位新建；已配置后展开卡头（灯效磁贴，点它换灯效）+ 参数圆环：
-             环长 = 值占量程比例，没有弹窗。删完回到空槽，另一格原位不动；
-             两格都空 = 该阶段不亮（ADR-0033）。
+        <!-- 正文（图层区 + 时长轴 + 空阶段提示）：拖动态收成零高。
+             与图层卡同一套 grid 0fr ↔ 1fr 过渡——用 wx:if 换节点的话节点被
+             销毁重建，收起/展开的过渡就插不进去了。 -->
+        <view class="tl-card__body {{dragStep >= 0 ? 'tl-card__body--closed' : 'tl-card__body--open'}}">
+          <view class="tl-card__body-inner">
+            <!-- 图层：纵向一列（背景 / 动效固定两槽）。空槽只有一行「＋ 添加背景/动效」，
+                 点它在该槽位新建；已配置后展开卡头（灯效磁贴，点它换灯效）+ 参数圆环：
+                 环长 = 值占量程比例，没有弹窗。删完回到空槽，另一格原位不动；
+                 两格都空 = 该阶段不亮（ADR-0033）。
 
-             加/删图层必须看得见"长出来/缩回去"：所以两种内容**都常驻**，
-             各自套一层 .layer-row__content（grid 0fr ↔ 1fr 过渡高度），
-             由 layer.empty 决定谁展开。卡头属于"已配置"那半边——空槽时随内容一起
-             收成零高，空卡片才只剩一行添加，不用再给磁贴/删除单独做收起动画。
-             用 wx:if 换节点的话节点被销毁重建，任何 transition 都插不进去。
-             wx:key 用 lid（= 按槽位的稳定身份）：之前是空槽 slot-N、填充后新 uid，
-             一变就整行重建。 -->
-        <view class="layer-list">
-          <view
-            wx:for="{{step.layers}}"
-            wx:key="lid"
-            wx:for-item="layer"
-            wx:for-index="li"
-            class="layer-row {{layer.empty ? 'layer-row--empty' : ''}}"
-          >
-            <!-- 空槽内容：layer.empty 时为展开态。只有一行添加——空卡片上没有卡头，
-                 少了「图层 N · 角色」那行标题，卡片高度就压到一行高度。 -->
-            <view class="layer-row__content layer-row__content--{{layer.empty ? 'open' : 'closed'}}">
-              <view class="layer-row__inner">
-                <view class="layer-row__empty bt-pressable" data-si="{{si}}" data-li="{{li}}" data-slot="{{li}}" bindtap="onLayerCardTap">
-                  <text class="layer-row__plus">＋</text>
-                  <text class="layer-row__add-text">添加{{layer.role}}</text>
-                </view>
-              </view>
-            </view>
-
-            <!-- 已配置内容：!layer.empty 时为展开态 -->
-            <view class="layer-row__content layer-row__content--{{layer.empty ? 'closed' : 'open'}}">
-              <view class="layer-row__inner">
-                <!-- 卡头：灯效方块磁贴（图标 + 名称，点它开灯效面板）+ 删除。 -->
-                <view class="layer-row__head">
-                  <view
-                    class="effect-tile bt-pressable {{gauge && gauge.si === si && gauge.li === li ? 'effect-tile--on' : ''}}"
-                    style="--tile-color: {{layer.accent}};"
-                    data-si="{{si}}"
-                    data-li="{{li}}"
-                    bindtap="onOpenEffectPicker"
-                  >
-                    <view class="effect-tile__icon">
-                      <view class="bt-ico bt-ico--e-{{layer.effectIcon}}"></view>
+                 加/删图层必须看得见"长出来/缩回去"：所以两种内容**都常驻**，
+                 各自套一层 .layer-row__content（grid 0fr ↔ 1fr 过渡高度），
+                 由 layer.empty 决定谁展开。卡头属于"已配置"那半边——空槽时随内容一起
+                 收成零高，空卡片才只剩一行添加，不用再给磁贴/删除单独做收起动画。
+                 用 wx:if 换节点的话节点被销毁重建，任何 transition 都插不进去。
+                 wx:key 用 lid（= 按槽位的稳定身份）：之前是空槽 slot-N、填充后新 uid，
+                 一变就整行重建。 -->
+            <view class="layer-list">
+              <view
+                wx:for="{{step.layers}}"
+                wx:key="lid"
+                wx:for-item="layer"
+                wx:for-index="li"
+                class="layer-row {{layer.empty ? 'layer-row--empty' : ''}}"
+              >
+                <!-- 空槽内容：layer.empty 时为展开态。只有一行添加——空卡片上没有卡头，
+                     少了「图层 N · 角色」那行标题，卡片高度就压到一行高度。 -->
+                <view class="layer-row__content layer-row__content--{{layer.empty ? 'open' : 'closed'}}">
+                  <view class="layer-row__inner">
+                    <view class="layer-row__empty bt-pressable" data-si="{{si}}" data-li="{{li}}" data-slot="{{li}}" bindtap="onLayerCardTap">
+                      <text class="layer-row__plus">＋</text>
+                      <text class="layer-row__add-text">添加{{layer.role}}</text>
                     </view>
-                    <text class="effect-tile__name">{{layer.effectName}}</text>
-                    <text class="effect-tile__caret">▾</text>
                   </view>
-                  <view
-                    class="layer-row__del bt-pressable"
-                    data-si="{{si}}"
-                    data-li="{{li}}"
-                    catchtap="onDeleteLayer"
-                  >✕</view>
                 </view>
-                <!-- 圆环行：rgb 参数是实心色盘（点开颜色弹层），数值参数是细边进度环
-                     （环长与环下百分比同源）。枚举参数不占这里，另起整行选项卡。 -->
-                <view class="ring-row">
-                  <view
-                    wx:for="{{layer.ringFields}}"
-                    wx:key="name"
-                    wx:for-item="fld"
-                    class="ring-item"
-                  >
-                    <block wx:if="{{fld.type === 'rgb'}}">
+
+                <!-- 已配置内容：!layer.empty 时为展开态 -->
+                <view class="layer-row__content layer-row__content--{{layer.empty ? 'closed' : 'open'}}">
+                  <view class="layer-row__inner">
+                    <!-- 卡头：灯效方块磁贴（图标 + 名称，点它开灯效面板）+ 删除。 -->
+                    <view class="layer-row__head">
                       <view
-                        class="ring-item__dot"
-                        style="background-color: {{fld.hex}};"
+                        class="effect-tile bt-pressable {{gauge && gauge.si === si && gauge.li === li ? 'effect-tile--on' : ''}}"
+                        style="--tile-color: {{layer.accent}};"
                         data-si="{{si}}"
                         data-li="{{li}}"
-                        data-fi="{{fld.index}}"
-                        bindtap="onOpenColorPicker"
-                      ></view>
-                      <!-- 名称与 hex 同一行 -->
-                      <text class="ring-item__caption">{{fld.label}} {{fld.hex}}</text>
-                    </block>
-                    <block wx:else>
-                      <!-- 细边圆环：conic-gradient 画进度（环长 = 值比例），内层挖空成环，
-                           洞里放该参数的极简线条图标。点击只描边高亮，不染内圈——
-                           否则进度弧 + 染色圆盘会被读成"扇形"。 -->
-                      <view
-                        class="ring-item__ring {{gauge && gauge.si === si && gauge.li === li && gauge.name === fld.name ? 'ring-item__ring--on' : ''}}"
-                        style="background: conic-gradient(var(--bt-color-accent) {{fld.ring}}%, var(--bt-color-gray-5) 0);"
-                        data-si="{{si}}"
-                        data-li="{{li}}"
-                        data-name="{{fld.name}}"
-                        data-kind="param"
-                        bindtap="onToggleGauge"
+                        bindtap="onOpenEffectPicker"
                       >
-                        <view class="ring-item__hole">
-                          <view class="bt-ico bt-ico--p-{{fld.icon}}"></view>
+                        <view class="effect-tile__icon">
+                          <view class="bt-ico bt-ico--e-{{layer.effectIcon}}"></view>
+                        </view>
+                        <text class="effect-tile__name">{{layer.effectName}}</text>
+                        <text class="effect-tile__caret">▾</text>
+                      </view>
+                      <view
+                        class="layer-row__del bt-pressable"
+                        data-si="{{si}}"
+                        data-li="{{li}}"
+                        catchtap="onDeleteLayer"
+                      >✕</view>
+                    </view>
+                    <!-- 圆环行：rgb 参数是实心色盘（点开颜色弹层），数值参数是细边进度环
+                         （环长与环下百分比同源）。枚举参数不占这里，另起整行选项卡。 -->
+                    <view class="ring-row">
+                      <view
+                        wx:for="{{layer.ringFields}}"
+                        wx:key="name"
+                        wx:for-item="fld"
+                        class="ring-item"
+                      >
+                        <block wx:if="{{fld.type === 'rgb'}}">
+                          <view
+                            class="ring-item__dot"
+                            style="background-color: {{fld.hex}};"
+                            data-si="{{si}}"
+                            data-li="{{li}}"
+                            data-fi="{{fld.index}}"
+                            bindtap="onOpenColorPicker"
+                          ></view>
+                          <!-- 名称与 hex 同一行 -->
+                          <text class="ring-item__caption">{{fld.label}} {{fld.hex}}</text>
+                        </block>
+                        <block wx:else>
+                          <!-- 细边圆环：conic-gradient 画进度（环长 = 值比例），内层挖空成环，
+                               洞里放该参数的极简线条图标。点击只描边高亮，不染内圈——
+                               否则进度弧 + 染色圆盘会被读成"扇形"。 -->
+                          <view
+                            class="ring-item__ring {{gauge && gauge.si === si && gauge.li === li && gauge.name === fld.name ? 'ring-item__ring--on' : ''}}"
+                            style="background: conic-gradient(var(--bt-color-accent) {{fld.ring}}%, var(--bt-color-gray-5) 0);"
+                            data-si="{{si}}"
+                            data-li="{{li}}"
+                            data-name="{{fld.name}}"
+                            data-kind="param"
+                            bindtap="onToggleGauge"
+                          >
+                            <view class="ring-item__hole">
+                              <view class="bt-ico bt-ico--p-{{fld.icon}}"></view>
+                            </view>
+                          </view>
+                          <!-- 名称与百分比同一行：数值不独占一行，整行高度更紧凑 -->
+                          <text class="ring-item__caption">{{fld.label}} {{fld.valueText}}</text>
+                        </block>
+                      </view>
+                    </view>
+
+                    <!-- 枚举参数：整行一排选项卡，点一下即换档 -->
+                    <view
+                      wx:for="{{layer.optionFields}}"
+                      wx:key="name"
+                      wx:for-item="fld"
+                      class="option-row"
+                    >
+                      <text class="option-row__label">{{fld.label}}</text>
+                      <view class="option-tabs">
+                        <view
+                          wx:for="{{fld.options}}"
+                          wx:key="*this"
+                          wx:for-item="opt"
+                          wx:for-index="oi"
+                          class="option-tabs__item {{fld.optionIndex === oi ? 'option-tabs__item--on' : ''}} bt-pressable"
+                          data-si="{{si}}"
+                          data-li="{{li}}"
+                          data-name="{{fld.name}}"
+                          data-index="{{oi}}"
+                          bindtap="onPickOption"
+                        >{{opt}}</view>
+                      </view>
+                    </view>
+
+                    <!-- 数字轴：只在这张图层卡片内展开（点数值圆环），横向拖动改值；
+                         高 0 → auto 的 grid 过渡让展开/收起是拉伸而不是跳变。 -->
+                    <view class="gauge-slot gauge-slot--{{(gauge && gauge.si === si && gauge.li === li) || (gaugeClosing && gaugeClosing.si === si && gaugeClosing.li === li) ? 'open' : 'closed'}}">
+                      <view class="gauge-slot__inner">
+                        <view
+                          wx:if="{{gauge && gauge.si === si && gauge.li === li}}"
+                          class="gauge gauge--in"
+                        >
+                          <!-- 极简：一条细线 + 一枚手柄（名称与百分比在圆环下那行），右侧只放当前值。
+                               刻度轴自己用 catchtouchmove 拖值，与排序手势互不干扰。 -->
+                          <view
+                            class="gauge__track"
+                                            bindtouchstart="onGaugeTouchStart"
+                            catchtouchmove="onGaugeTouchMove"
+                            bindtouchend="onGaugeTouchEnd"
+                            bindtouchcancel="onGaugeTouchEnd"
+                          >
+                            <view class="gauge__handle" style="left: {{gauge.ratio * 100}}%;"></view>
+                          </view>
+                          <text class="gauge__value">{{gauge.readout}}</text>
+                        </view>
+                        <view
+                          wx:elif="{{gaugeClosing && gaugeClosing.si === si && gaugeClosing.li === li}}"
+                          class="gauge gauge--out"
+                        >
+                          <view class="gauge__track"></view>
+                          <text class="gauge__value">{{gaugeClosing.readout}}</text>
                         </view>
                       </view>
-                      <!-- 名称与百分比同一行：数值不独占一行，整行高度更紧凑 -->
-                      <text class="ring-item__caption">{{fld.label}} {{fld.valueText}}</text>
-                    </block>
+                    </view>
+
+                    <!-- 渐变色带：多色灯效（彩虹/双色渐变/流星等）一眼可见；单色灯效不显示 -->
+                    <view
+                      wx:if="{{layer.gradientCss}}"
+                      class="layer-row__gradient"
+                      style="background-image: {{layer.gradientCss}};"
+                    ></view>
                   </view>
                 </view>
+              </view>
+            </view>
 
-                <!-- 枚举参数：整行一排选项卡，点一下即换档 -->
+            <!-- 阶段时长数字轴：时长没有图层卡片，留在阶段卡片底部。
+                 同一套数字轴样式，点左轴圆点展开、横向拖动改秒数。 -->
+            <view class="gauge-slot gauge-slot--{{(gauge && gauge.kind === 'duration' && gauge.si === si) || (gaugeClosing && gaugeClosing.kind === 'duration' && gaugeClosing.si === si) ? 'open' : 'closed'}}">
+              <view class="gauge-slot__inner">
                 <view
-                  wx:for="{{layer.optionFields}}"
-                  wx:key="name"
-                  wx:for-item="fld"
-                  class="option-row"
+                  wx:if="{{gauge && gauge.kind === 'duration' && gauge.si === si}}"
+                  class="gauge gauge--in"
                 >
-                  <text class="option-row__label">{{fld.label}}</text>
-                  <view class="option-tabs">
-                    <view
-                      wx:for="{{fld.options}}"
-                      wx:key="*this"
-                      wx:for-item="opt"
-                      wx:for-index="oi"
-                      class="option-tabs__item {{fld.optionIndex === oi ? 'option-tabs__item--on' : ''}} bt-pressable"
-                      data-si="{{si}}"
-                      data-li="{{li}}"
-                      data-name="{{fld.name}}"
-                      data-index="{{oi}}"
-                      bindtap="onPickOption"
-                    >{{opt}}</view>
+                  <view
+                    class="gauge__track"
+                            bindtouchstart="onGaugeTouchStart"
+                    catchtouchmove="onGaugeTouchMove"
+                    bindtouchend="onGaugeTouchEnd"
+                    bindtouchcancel="onGaugeTouchEnd"
+                  >
+                    <view class="gauge__handle" style="left: {{gauge.ratio * 100}}%;"></view>
                   </view>
+                  <text class="gauge__value">{{gauge.readout}}</text>
                 </view>
-
-                <!-- 数字轴：只在这张图层卡片内展开（点数值圆环），横向拖动改值；
-                     高 0 → auto 的 grid 过渡让展开/收起是拉伸而不是跳变。 -->
-                <view class="gauge-slot gauge-slot--{{(gauge && gauge.si === si && gauge.li === li) || (gaugeClosing && gaugeClosing.si === si && gaugeClosing.li === li) ? 'open' : 'closed'}}">
-                  <view class="gauge-slot__inner">
-                    <view
-                      wx:if="{{gauge && gauge.si === si && gauge.li === li}}"
-                      class="gauge gauge--in"
-                    >
-                      <!-- 极简：一条细线 + 一枚手柄（名称与百分比在圆环下那行），右侧只放当前值 -->
-                      <view
-                        class="gauge__track"
-                        bindtouchstart="onGaugeTouchStart"
-                        catchtouchmove="onGaugeTouchMove"
-                        bindtouchend="onGaugeTouchEnd"
-                        bindtouchcancel="onGaugeTouchEnd"
-                      >
-                        <view class="gauge__handle" style="left: {{gauge.ratio * 100}}%;"></view>
-                      </view>
-                      <text class="gauge__value">{{gauge.readout}}</text>
-                    </view>
-                    <view
-                      wx:elif="{{gaugeClosing && gaugeClosing.si === si && gaugeClosing.li === li}}"
-                      class="gauge gauge--out"
-                    >
-                      <view class="gauge__track"></view>
-                      <text class="gauge__value">{{gaugeClosing.readout}}</text>
-                    </view>
-                  </view>
-                </view>
-
-                <!-- 渐变色带：多色灯效（彩虹/双色渐变/流星等）一眼可见；单色灯效不显示 -->
                 <view
-                  wx:if="{{layer.gradientCss}}"
-                  class="layer-row__gradient"
-                  style="background-image: {{layer.gradientCss}};"
-                ></view>
+                  wx:elif="{{gaugeClosing && gaugeClosing.kind === 'duration' && gaugeClosing.si === si}}"
+                  class="gauge gauge--out"
+                >
+                  <view class="gauge__track"></view>
+                  <text class="gauge__value">{{gaugeClosing.readout}}</text>
+                </view>
               </view>
             </view>
+
+            <!-- 两格都空时的提示：该阶段下发后灯珠不亮 -->
+            <text wx:if="{{stepAxis[si].allEmpty}}" class="layer-empty-hint">本阶段没有图层，灯珠不亮</text>
           </view>
         </view>
-
-        <!-- 阶段时长数字轴：时长没有图层卡片，留在阶段卡片底部。
-             同一套数字轴样式，点左轴圆点展开、横向拖动改秒数。 -->
-        <view class="gauge-slot gauge-slot--{{(gauge && gauge.kind === 'duration' && gauge.si === si) || (gaugeClosing && gaugeClosing.kind === 'duration' && gaugeClosing.si === si) ? 'open' : 'closed'}}">
-          <view class="gauge-slot__inner">
-            <view
-              wx:if="{{gauge && gauge.kind === 'duration' && gauge.si === si}}"
-              class="gauge gauge--in"
-            >
-              <view
-                class="gauge__track"
-                bindtouchstart="onGaugeTouchStart"
-                catchtouchmove="onGaugeTouchMove"
-                bindtouchend="onGaugeTouchEnd"
-                bindtouchcancel="onGaugeTouchEnd"
-              >
-                <view class="gauge__handle" style="left: {{gauge.ratio * 100}}%;"></view>
-              </view>
-              <text class="gauge__value">{{gauge.readout}}</text>
-            </view>
-            <view
-              wx:elif="{{gaugeClosing && gaugeClosing.kind === 'duration' && gaugeClosing.si === si}}"
-              class="gauge gauge--out"
-            >
-              <view class="gauge__track"></view>
-              <text class="gauge__value">{{gaugeClosing.readout}}</text>
-            </view>
-          </view>
-        </view>
-
-        <!-- 两格都空时的提示：该阶段下发后灯珠不亮 -->
-        <text wx:if="{{stepAxis[si].allEmpty}}" class="layer-empty-hint">本阶段没有图层，灯珠不亮</text>
       </view>
     </view>
   </view>
@@ -386,6 +429,12 @@
           </view>
           <text class="pick-card__name">{{opt.label}}</text>
         </view>
+      </view>
+      <!-- 灯效级预设：存的是"当前图层这个灯效 + 全部参数"，与上方选的灯效无关
+           （选灯效是换这个图层的灯效，存预设是把当前图层存下来）。 -->
+      <view class="pick-panel__preset">
+        <view class="bt-btn bt-btn--tint pick-panel__preset-btn" bindtap="onOpenEffectPresetSave">存为灯效预设</view>
+        <view class="bt-btn bt-btn--secondary pick-panel__preset-btn" bindtap="onOpenEffectPresetApply">应用灯效预设</view>
       </view>
     </view>
   </view>
@@ -517,4 +566,18 @@
   <view wx:if="{{groupConfigOpen && dragging}}" class="led-cancel-zone {{inCancelZone ? 'led-cancel-zone--active' : ''}}">
     <text class="led-cancel-zone__text">{{inCancelZone ? '松开取消 · 保留上次选择' : '拖到此处取消 · 保留上次选择'}}</text>
   </view>
+
+  <!-- 预设面板（ADR-0038）：五级共用。mode 决定存/应用，scope 决定载荷级别。
+       draft 只在存模式用到——面板顶部画当前配置的实时预览（先看对不对再起名）。 -->
+  <preset-sheet
+    visible="{{presetOpen}}"
+    mode="{{presetMode}}"
+    scope="{{presetScope}}"
+    title="{{presetTitle}}"
+    hint="{{presetHint}}"
+    draft="{{presetDraft}}"
+    bindsave="onPresetSave"
+    bindapply="onPresetApply"
+    bindclose="onClosePreset"
+  />
 </view>

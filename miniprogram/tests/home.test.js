@@ -689,7 +689,14 @@ describe('home 页（#25）', () => {
     const page = loadPage(HOME, app)
     page.onShow()
 
+    // 舞台长按先出选择器（ADR-0038 新增预设入口），选第 0 项才是编辑名称/图片。
+    let items = null
+    global.wx.showActionSheet = jest.fn((opts) => {
+      items = opts.itemList
+      if (opts.success) opts.success({ tapIndex: 0 })
+    })
     page.onHeroLongPress()
+    expect(items).toEqual(['编辑名称与图片', '存为整机预设', '应用整机预设'])
     expect(page.data.editTarget).toBe('device')
     expect(page.data.draftName).toBe('BTLight_A1B2')
     expect(page.data.draftImg).toBe('dev.png')
@@ -699,6 +706,82 @@ describe('home 页（#25）', () => {
     expect(listDevices()[0].name).toBe('客厅主灯')
     // 设备改名不该动引脚配置。
     expect(getDeviceConfig(dev.id)).toBe(null)
+  })
+
+  // ---- 整机预设的可见入口（ADR-0038） ----------------------------------------
+  //
+  // 整机预设原先只挂在舞台长按里，等于藏起来——用户找不到。现在「引脚」标题行
+  // 右侧有一个常驻「预设」钮（与引脚页顶部那个同位），长按仍保留作老路径。
+
+  test('「预设」钮：有设备与配置时给出存为 / 应用两项', () => {
+    const dev = saveDevice({ name: 'A', deviceId: 'dev-1' })
+    saveDeviceConfig(dev.id, { version: 1, pins: [samplePin({ power: true })] })
+    app.globalData.currentDeviceId = dev.id
+    const page = loadPage(HOME, app)
+    page.onShow()
+
+    let items = null
+    global.wx.showActionSheet = jest.fn((opts) => {
+      items = opts.itemList
+      if (opts.success) opts.success({ tapIndex: 1 })
+    })
+    page.onOpenDevicePresetMenu()
+    expect(items).toEqual(['存为整机预设', '应用整机预设'])
+    // 选「应用」应打开面板的应用模式。
+    expect(page.data.presetOpen).toBe(true)
+    expect(page.data.presetMode).toBe('apply')
+  })
+
+  test('「预设」钮：没有可存配置时只给「应用」（不给空入口）', () => {
+    const dev = saveDevice({ name: '空设备', deviceId: 'dev-2' })
+    app.globalData.currentDeviceId = dev.id
+    const page = loadPage(HOME, app)
+    page.onShow()
+
+    let items = null
+    global.wx.showActionSheet = jest.fn((opts) => {
+      items = opts.itemList
+    })
+    page.onOpenDevicePresetMenu()
+    expect(items).toEqual(['应用整机预设'])
+    expect(page.data.presetOpen).toBe(false)
+  })
+
+  test('打开预设面板时收起底部 Dock（遮罩盖不住 page 外的节点）', () => {
+    const dev = saveDevice({ name: 'A', deviceId: 'dev-1' })
+    saveDeviceConfig(dev.id, { version: 1, pins: [samplePin({ power: true })] })
+    app.globalData.currentDeviceId = dev.id
+    const page = loadPage(HOME, app)
+    page.onShow()
+
+    // 自定义 tabBar 在 page 之外，页面遮罩盖不住它 → 必须由它自己收起。
+    const patches = []
+    page.getTabBar = () => ({
+      setData: (p) => patches.push(p),
+    })
+
+    global.wx.showActionSheet = jest.fn((opts) => {
+      if (opts.success) opts.success({ tapIndex: 1 })
+    })
+    page.onOpenDevicePresetMenu()
+    expect(page.data.presetOpen).toBe(true)
+    expect(patches.pop()).toEqual({ hidden: true })
+
+    page.onClosePreset()
+    expect(page.data.presetOpen).toBe(false)
+    expect(patches.pop()).toEqual({ hidden: false })
+  })
+
+  test('「预设」钮：没有当前设备时提示且不弹选择器', () => {
+    app.globalData.currentDeviceId = null
+    const page = loadPage(HOME, app)
+    page.onShow()
+
+    const sheet = jest.fn()
+    global.wx.showActionSheet = sheet
+    page.onOpenDevicePresetMenu()
+    expect(sheet).not.toHaveBeenCalled()
+    expect(global.wx.showToast.mock.calls.pop()[0].title).toMatch(/先连接/)
   })
 
   // ---- 引脚卡片灯带开关（ADR-0028） ------------------------------------------

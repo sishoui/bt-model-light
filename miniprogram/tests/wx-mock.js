@@ -215,6 +215,9 @@ function createWxMock() {
   wx.__gridRect = null
   wx.__cancelRect = null
   wx.__cellRects = null
+  // 按选择器注入 selectAll 结果：{ '.tl-row': [...], '.tl-card': [...] }。
+  // 一个手势要同时量两种几何时（收起态行 / 展开态卡）用它，互不串味。
+  wx.__cellRectsBySel = null
   // 由网格 rect 派生 10×10 格 rects（测试默认路径）。
   function _deriveCellRects(rect, count) {
     const cols = 10
@@ -247,6 +250,10 @@ function createWxMock() {
       fields: j.fn(() => q),
       exec: j.fn((cb) => {
         const res = q._calls.map((c) => {
+          // 按选择器注入多套 rect（如阶段拖拽同时要 .tl-row / .tl-card 两套几何）。
+          if (c.all && wx.__cellRectsBySel && wx.__cellRectsBySel[c.sel]) {
+            return wx.__cellRectsBySel[c.sel]
+          }
           if (!c.all) return wx.__gridRect
           if (wx.__cellRects) return wx.__cellRects
           return wx.__gridRect ? _deriveCellRects(wx.__gridRect, 100) : []

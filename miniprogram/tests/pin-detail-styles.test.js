@@ -13,7 +13,10 @@
 const fs = require('fs')
 const path = require('path')
 
+// 阶段卡与图层行的样式在 styles/timeline.wxss（页面 @import 它），
+// 断言因此读**两份的合并**：页面自己的 + 共享的。
 const WXSS = path.join(__dirname, '../pages/pin-detail/pin-detail.wxss')
+const SHARED_WXSS = path.join(__dirname, '../styles/timeline.wxss')
 const WXML = path.join(__dirname, '../pages/pin-detail/pin-detail.wxml')
 
 // 取某个选择器的声明块（多选择器分组、跨行书写都按归一化空白后匹配）。
@@ -50,7 +53,10 @@ describe('pin-detail 竖向时间轴布局约束', () => {
   let wxml
 
   beforeEach(() => {
-    css = fs.readFileSync(WXSS, 'utf8')
+    // @import 行在正则下不是合法规则（无声明块），会让它后面的块被切歪；
+    // 先剥掉再拼，两份文件才能当成一份 CSS 解析。
+    const strip = (s) => s.replace(/^\s*@import[^\n]*$/gm, '')
+    css = strip(fs.readFileSync(WXSS, 'utf8')) + '\n' + strip(fs.readFileSync(SHARED_WXSS, 'utf8'))
     wxml = fs.readFileSync(WXML, 'utf8')
   })
 
@@ -88,10 +94,92 @@ describe('pin-detail 竖向时间轴布局约束', () => {
     expect(wxml).not.toContain('onSelectStage')
   })
 
-  test('升序按钮绑 onMoveStep，方向由 data-dir 传（±1）', () => {
-    expect(wxml).toContain('onMoveStep')
-    expect(wxml).toContain('data-dir="-1"')
-    expect(wxml).toContain('data-dir="1"')
+  test('阶段排序是长按左侧时长圆点拖拽：手势绑在轴点，旧 ↑↓ 按钮已删干净', () => {
+    // 拖拽三件套绑在**左轴时长圆点**上（不是卡片）：卡片里全是可拖控件，
+    // 在卡上起手会和刻度轴/输入框抢手势。
+    const dotBlock = wxml.slice(wxml.indexOf('class="tl-axis__dot'), wxml.indexOf('class="tl-card'))
+    for (const ev of ['bindtouchstart="onStepTouchStart"', 'bindtouchmove="onStepTouchMove"', 'bindtouchend="onStepTouchEnd"']) {
+      expect(dotBlock).toContain(ev)
+    }
+    // 轴点同时保留单击开时长轴：catchtap 才不会被 touch 事件链吃掉。
+    expect(dotBlock).toContain('catchtap="onToggleGauge"')
+    // 卡片上不再挂拖拽手势（否则卡内控件又会被抢）。
+    const cardOpen = wxml.slice(wxml.indexOf('class="tl-card '), wxml.indexOf('<!-- 卡头'))
+    expect(cardOpen).not.toContain('onStepTouchStart')
+    // 旧 ↑↓ 按钮（onMoveStep / data-dir / .tl-card__move）不得回归。
+    expect(wxml).not.toContain('onMoveStep')
+    expect(wxml).not.toContain('data-dir=')
+    expect(wxml).not.toContain('tl-card__move')
+    expect(css).not.toContain('.tl-card__move')
+    // 拖动态靠 page-style 锁页面滚动（纵向拖动与滚动抢手势的根治手段）。
+    expect(wxml).toMatch(/<page-meta[^>]*page-style="\{\{pageScrollLocked/)
+    // 被拖卡浮起跟手（fixed 钉在按下位置，独立合成层）；其余卡收成标题行并让位：
+    // 两组状态类都要有几何过渡，不允许瞬变。
+    const drag = ruleBody(css, '.tl-card--drag')
+    expect(prop(drag, 'position')).toBe('fixed')
+    expect(prop(drag, 'transform')).toContain('--drag-y')
+    expect(prop(drag, 'will-change')).toContain('transform')
+    expect(prop(drag, 'transition')).not.toBe('')
+    const collapsed = ruleBody(css, '.tl-card--collapsed')
+    expect(prop(collapsed, 'transform')).toContain('--shift')
+    expect(prop(collapsed, 'transition')).not.toBe('')
+  })
+
+  test('拖拽行距：CSS 行高与 JS 的 STEP_ROW_PITCH_RPX 必须一致', () => {
+    // 落点换算与让位位移都用 JS 那个常量（px），行高由 CSS 钉住（rpx）。
+    // 两边漂了会表现为"拖一行却跳两行 / 永远差半行"，接口测试看不出来。
+    const row = ruleBody(css, '.timeline--dragging .tl-row')
+    const cssRpx = Number((prop(row, 'height').match(/-?\d+/) || [])[0])
+    expect(cssRpx).toBeGreaterThan(0)
+    const js = fs.readFileSync(path.join(__dirname, '../pages/pin-detail/pin-detail.js'), 'utf8')
+    const jsRpx = Number((js.match(/STEP_ROW_PITCH_RPX\s*=\s*(\d+)/) || [])[1])
+    expect(jsRpx).toBe(cssRpx)
+  })
+
+  test('跟手位移只在容器上引用一次：挂在卡片循环里会让每帧重算全部样式', () => {
+    // 这是拖拽卡顿的根因，纯性能缺陷、接口断言抓不到，只能在这里守。
+    // 模板里 stepDragY 只允许出现在 .timeline 容器的 style 上（被拖卡继承 CSS 变量）。
+    const body = wxml.replace(/<!--[\s\S]*?-->/g, '') // 剥掉注释再数
+    const hits = body.split('stepDragY').length - 1
+    expect(hits).toBe(1)
+    // 且那一次必须在容器（timeline）上，不在卡片循环体内。
+    const timelineTag = body.slice(body.indexOf('class="timeline'), body.indexOf('class="tl-row'))
+    expect(timelineTag).toContain('stepDragY')
+    const cardTag = body.slice(body.indexOf('class="tl-card '), body.indexOf('<!-- 卡头'))
+    expect(cardTag).not.toContain('stepDragY')
+    // 跟手不能带 transform 过渡：过渡会让卡片始终慢手指一帧，连续拖动就是"发涩"。
+    const drag = ruleBody(css, '.tl-card--drag')
+    expect(prop(drag, 'transition')).not.toContain('transform')
+  })
+
+  test('拖拽手柄（左轴圆点）有按下/拖动态反馈', () => {
+    const on = ruleBody(css, '.tl-axis__dot--drag')
+    expect(prop(on, 'transform')).toContain('scale(')
+    expect(prop(on, 'transition') || prop(ruleBody(css, '.tl-axis__dot'), 'transition')).not.toBe('')
+    expect(wxml).toContain('tl-axis__dot--drag')
+  })
+
+  test('拖动态卡片只剩标题：正文走 grid 0fr 收起，松手一起展开', () => {
+    // 正文（图层区 + 时长轴 + 空提示）在拖动态收成零高，卡头那句不跟着收。
+    expect(wxml).toMatch(/class="tl-card__body \{\{dragStep >= 0 \? 'tl-card__body--closed'/)
+    expect(wxml.indexOf('tl-card__head')).toBeLessThan(wxml.indexOf('tl-card__body'))
+    const body = ruleBody(css, '.tl-card__body')
+    expect(prop(body, 'display')).toBe('grid')
+    expect(prop(body, 'grid-template-rows')).toBe('1fr')
+    expect(prop(body, 'transition')).toContain('grid-template-rows')
+    const closed = ruleBody(css, '.tl-card__body--closed')
+    expect(prop(closed, 'grid-template-rows')).toBe('0fr')
+    // 内层必须 min-height:0 + overflow:hidden，零高时才收得干净。
+    const inner = ruleBody(css, '.tl-card__body-inner')
+    expect(prop(inner, 'min-height')).toBe('0')
+    expect(prop(inner, 'overflow')).toBe('hidden')
+  })
+
+  test('入场动画用 backwards：both 会把终帧 transform 永久占住，拖拽位移就失效', () => {
+    const card = ruleBody(css, '.tl-card')
+    expect(prop(card, 'animation')).toMatch(/backwards/)
+    // 位移/让位都走 transform，卡上必须有 transform 过渡。
+    expect(prop(card, 'transition')).toContain('transform')
   })
 
   test('模板已无图层配置弹窗与 3D 预览（改圆环 + 刻度轴）', () => {
@@ -370,12 +458,24 @@ describe('pin-detail 竖向时间轴布局约束', () => {
 
     test('自绘返回钮：与胶囊同一行，且绑了返回处理', () => {
       // navTop 由 onLoad 量胶囊的 top 后内联；缺失时钮会钻到状态栏里。
-      expect(wxml).toMatch(/class="pin-stage__nav"\s+style="top: \{\{navTop\}\}px;"/)
+      expect(wxml).toMatch(/class="pin-stage__nav"\s+style="top: \{\{navTop\}\}px;/)
       expect(wxml).toMatch(/class="pin-stage__back[^"]*"\s+bindtap="onNavBack"/)
       // 沉浸式下没有原生返回键，这个钮是唯一出路，不能被别的层盖住。
       const nav = ruleBody(css, '.pin-stage__nav')
       expect(prop(nav, 'position')).toBe('absolute')
       expect(num(prop(nav, 'z-index'))).toBeGreaterThan(num(prop(ruleBody(css, '.pin-stage__scrim'), 'z-index')))
+    })
+
+    test('顶栏右沿让开原生胶囊（「预设」钮必须停在胶囊左边）', () => {
+      // 这一行与胶囊同一水平带；胶囊是原生层，永远盖在小程序内容之上。
+      // 右沿只给设计边距时，「预设」钮整个落在胶囊下面 → 点了没反应。
+      // 所以右沿必须内联 navRight（= 屏宽 − 胶囊左沿 + 8），与首页名称行同一算法。
+      expect(wxml).toMatch(/class="pin-stage__nav"\s+style="top: \{\{navTop\}\}px; right: \{\{navRight\}\}px;"/)
+      // 页面数据里要有 navRight，且默认值不能让钮贴死右沿。
+      const js = fs.readFileSync(path.join(__dirname, '../pages/pin-detail/pin-detail.js'), 'utf8')
+      expect(js).toMatch(/navRight:\s*\d+/)
+      // 量算函数里必须从胶囊矩形反推右沿，而不是写死。
+      expect(js).toMatch(/navRight:\s*Math\.round\(hasMenu \? winWidth - menu\.left \+ 8 : 16\)/)
     })
 
     test('模拟提示条避到胶囊下方（不能与胶囊同高）', () => {

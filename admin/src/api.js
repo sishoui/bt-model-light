@@ -81,4 +81,8 @@ export const admin = {
   errors: (query) => api('/admin/errors', { query }),
   metrics: () => api('/telemetry/metrics'),
   rollup: (day) => api('/admin/rollup', { method: 'POST', body: day ? { day } : {} }),
+  // ---- 预设广场（ADR-0038）----
+  // 默认同时出 public 与 removed（审核线索与下架都在这一页看）。
+  presets: (query) => api('/admin/presets', { query }),
+  setPresetStatus: (id, action) => api(`/admin/presets/${id}`, { method: 'PATCH', body: { action } }),
 }

@@ -1,0 +1,163 @@
+/* 预设面板（ADR-0038，design.md §6.3 底部 sheet 范式）。
+   内容是一摞**卡片**（一条预设一张），卡内是多级折叠树（引脚 → 灯组 → 阶段 → 图层）。
+   卡片与树的样式来自 styles/preset-list.wxss（与广场页共享）。
+
+   sheet 底色取**页面灰**而不是卡片白：卡片是白的，sheet 也白就分不出层次，
+   卡片只能靠阴影浮在灰底上（design.md §3：用色阶表达层级）。
+
+   z-index 必须高于页面里的**所有**弹层：灯效预设就是从灯效磁贴面板
+   （pick-mask）里打开的，层级低于它就整块被盖住（点了像没反应）。
+   当前页面弹层：pick-mask 95 / color-picker-mask 100 / group-config-mask 90 /
+   拖选取消区 120 → 这里取 140。tests/preset-styles.test.js 守住这条关系。 */
+
+.preset-mask {
+  position: fixed;
+  inset: 0;
+  z-index: 140;
+  background-color: rgba(17, 24, 39, 0.4);
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+}
+
+/* 面板上方的空白区：只在这里截住竖向滑动（拖遮罩不该把背后页面滚走）。
+   遮罩**本身**不挂 catchtouchmove——那会连带拦下正文 scroll-view 的滑动。 */
+.preset-mask__blank {
+  flex: 1;
+  min-height: 0;
+}
+
+.preset-sheet {
+  background-color: var(--bt-color-bg);
+  border-radius: 40rpx 40rpx 0 0;
+  box-shadow: var(--bt-shadow-raised);
+  padding: 12rpx 32rpx calc(32rpx + env(safe-area-inset-bottom));
+  max-width: 750rpx;
+  width: 100%;
+  box-sizing: border-box;
+  margin: 0 auto;
+  /* 高度封顶：展开多级树后内容会长到几百 rpx，不封顶整块会顶出视口，
+     标题与关闭钮被推到屏幕外——用户就关不掉了。
+     上限留出上方 12vh 的可见遮罩，读起来仍是"从底部升起的 sheet"。
+     滚动交给正文（.preset-sheet__body），头部的关闭钮固定不动。 */
+  max-height: 88vh;
+  display: flex;
+  flex-direction: column;
+}
+
+/* 正文是可滚动区。
+   同时给 height 上限与 flex：小程序里 scroll-view 的滚动依赖**确定高度**，
+   只写 flex:1 时它按内容撑开、整块被顶出视口（就是"展开后超出弹窗"）。
+   max-height 用面板上限减去头部（grab + 标题行约 96rpx + 上下内边距）留出的余量。 */
+.preset-sheet__body {
+  flex: 1;
+  min-height: 0;
+  max-height: calc(88vh - 140rpx);
+}
+
+.preset-sheet__grab {
+  width: 72rpx;
+  height: 8rpx;
+  border-radius: var(--bt-radius-pill);
+  background-color: var(--bt-color-gray-4);
+  margin: 0 auto 16rpx;
+}
+
+.preset-sheet__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 8rpx;
+}
+
+.preset-sheet__title {
+  font-size: 34rpx;
+  line-height: 44rpx;
+  font-weight: 600;
+  color: var(--bt-color-label);
+}
+
+.preset-sheet__close {
+  width: 64rpx;
+  height: 64rpx;
+  border-radius: 50%;
+  background-color: var(--bt-color-bg-input);
+  color: var(--bt-color-label-secondary);
+  font-size: 30rpx;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.preset-sheet__hint {
+  font-size: 24rpx;
+  line-height: 34rpx;
+  color: var(--bt-color-label-tertiary);
+  padding: 8rpx 0 16rpx;
+}
+
+.preset-sheet__foot {
+  font-size: 22rpx;
+  line-height: 32rpx;
+  color: var(--bt-color-label-tertiary);
+  text-align: center;
+  padding-top: 16rpx;
+}
+
+.preset-sheet__ok {
+  margin-top: 24rpx;
+}
+
+@import "../../styles/preset-list.wxss";
+
+/* ---- 字段 ---- */
+
+.preset-field {
+  padding: 16rpx 0;
+}
+
+.preset-field__label {
+  font-size: 24rpx;
+  line-height: 34rpx;
+  color: var(--bt-color-label-secondary);
+  display: block;
+  margin-bottom: 8rpx;
+}
+
+.preset-field__input {
+  height: 88rpx;
+  line-height: 88rpx;
+  box-sizing: border-box;
+  padding: 0 24rpx;
+  border-radius: var(--bt-radius-inner);
+  background-color: var(--bt-color-bg-input);
+  font-size: 30rpx;
+  color: var(--bt-color-label);
+}
+
+.preset-field__placeholder {
+  color: var(--bt-color-label-quaternary);
+}
+
+/* ---- 空态 ---- */
+
+.preset-empty {
+  padding: 48rpx 0 56rpx;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+
+.preset-empty__title {
+  font-size: 30rpx;
+  line-height: 40rpx;
+  font-weight: 600;
+  color: var(--bt-color-label);
+}
+
+.preset-empty__hint {
+  font-size: 24rpx;
+  line-height: 34rpx;
+  color: var(--bt-color-label-tertiary);
+  margin-top: 4rpx;
+}

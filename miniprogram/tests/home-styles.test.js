@@ -200,6 +200,22 @@ describe('home 页层叠与命中区约束', () => {
       expect(prop(pageBlock, 'margin')).not.toBe('') // 只做水平居中，不含纵向偏移
     })
 
+    test('整机预设入口常驻在「引脚」标题行右侧（不靠长按才发现）', () => {
+      // 这一级原先把入口埋在舞台长按菜单里，用户找不到。现在标题行右侧有常驻钮。
+      expect(wxml).toMatch(/class="home-section__preset[^"]*"\s+bindtap="onOpenDevicePresetMenu"/)
+      // 标题行是两端对齐的一行（左标题、右按钮），不是原来的单行文字。
+      expect(wxml).toMatch(/class="bt-section-title home-section"/)
+      const row = ruleBody(css, '.home-section')
+      expect(prop(row, 'display')).toBe('flex')
+      expect(prop(row, 'justify-content')).toBe('space-between')
+      // 按钮形态与引脚页的「预设」钮同款：胶囊灰底，不是主色按钮
+      // （五级入口长得一致，主色会把"存/应用"这种次要动作拔高）。
+      const btn = ruleBody(css, '.home-section__preset')
+      expect(prop(btn, 'border-radius')).toBe('var(--bt-radius-pill)')
+      expect(prop(btn, 'background')).toBe('var(--bt-color-bg-input)')
+      expect(num(prop(btn, 'height'))).toBeGreaterThan(0)
+    })
+
     test('空态灯泡区从头部下沿开始，不与设备名抢同一水平带', () => {
       // 占位区是 absolute + inset:0 的满层，居中会把灯泡放到设备名那一行上。
       // top 由内联 headTop 给（让出胶囊），头部自身高度在 padding-top 里补。
