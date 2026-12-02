@@ -48,6 +48,11 @@ mc_u8 mc_shell_rx_pop(mc_shell_rx_buf_t *rx, mc_u8 *out)
     return 1;
 }
 
+mc_u16 mc_shell_rx_available(const mc_shell_rx_buf_t *rx)
+{
+    return rx->count;
+}
+
 /* -------------------------------------------------------------------------- */
 /* frame assembler                                                            */
 /* -------------------------------------------------------------------------- */
@@ -257,7 +262,12 @@ mc_result_t mc_shell_apply_state(mc_shell_t *sh, const mc_u8 *payload,
 
 void mc_shell_tick(mc_shell_t *sh, mc_u16 dt_ms, mc_u8 *out_levels)
 {
+    mc_u8 i;
+    mc_u8 channel_count;
+
     mc_playback_tick(&sh->pb, dt_ms, sh->levels);
-    memcpy(out_levels, sh->levels,
-           (mc_u16)sh->pb.config.channel_count * sizeof(mc_u8));
+    channel_count = sh->pb.config.channel_count;
+    for (i = 0; i < MODULE_CHANNEL_MAX; i++) {
+        out_levels[i] = (i < channel_count) ? sh->levels[i] : 0;
+    }
 }

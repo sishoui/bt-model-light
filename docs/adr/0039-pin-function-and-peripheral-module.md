@@ -211,3 +211,45 @@ if (level > 0 && duty == 0) duty = 1
 - **读回的前置条件**：只要求该引脚有已保存的配置，**不要求它当前仍是模块线**
   （切回灯带后配置保留，与 `pin.power` 同口径）；从未写过模块配置的引脚回 `0x04`。
   `READ_MODULE_CONFIG` 的响应是 cmd=0x0D 的命令帧（不走 STATUS_NOTIFY）。
+
+## 13 模块固件工程实测（Keil C51，#45）
+
+### 13.5 共享核心 + 模块外壳实测（2026-12-02，Keil C51 V9.55，`--model LARGE --opt 8`）
+
+`mc_step` 已按集成分支 `feat/peripheral-module-39` 的 `loop_mode` 布局（`MODULE_CONFIG_VERSION` 1→2）重测，8 个 LED 效果全部保留（未按已知限制 5 裁剪，保持与 `module-frame-spec.md` §7 的协议契约一致）。
+
+| 模块 | code (B) | 内容 |
+|---|---|---|
+| `mc_frame` | 617 | 帧编解码 + CRC8 |
+| `mc_step` | 2255 | CONFIG / STEP / STATE 负载（含 `loop_mode` 字节） |
+| `mc_effect` | 2189 | 8 个效果 + gamma + 亮度合成 + 33 B 正弦表 |
+| `mc_playback` | 1505 | 步时钟 + 交叉淡入 |
+| `mc_shell` | 1626 | 环形缓冲 + 帧装配/重同步 + CONFIG/STEP/STATE 分发 |
+| `main` (+startup) | 418 | UART1 ISR + PWMA 初始化 + Timer0 1 ms tick + 主循环 |
+| **镜像合计** | **10304** | **data=83 / xdata=936，8 KB 的 126%（超 2112 B）** |
+
+- 8 KB Flash 预算：**镜像 10304 B，超 2112 B**（占 126%）。core+shell 合计 8192 B，留给寄存器外壳约 0 B，实际 main 418 B —— 超出由 `mc_effect`（8 个效果，2189 B）、`mc_step`（2255 B）与 `mc_shell`（帧装配器 260 B 缓冲）共同贡献，`main` 本身仅 418 B。
+- 1 KB SRAM：xdata 936 B ≈ 91%，勉强装下。`g_rx`/`g_duty` 已放 `data` 段；`g_shell`（`mc_playback_t` 210 B + `mc_config_t` 192 B）和装配器帧缓冲 `frame[260]` 在 xdata。
+- **已知限制（超预算，遗留）**：8 KB 放不下完整 8 个效果 + 外壳。按 ADR-0039 已知限制 5，若必须入 8 KB，优先手段是砍效果（不降优化等级），砍 FADE/STROBE/CANDLE/CHASE/NAV 可把 `mc_effect` 从 2189 B 降到约 775 B，整体回到约 8890 B；再砍交叉淡入或把 32 位除法改为 16 位可进一步压，但这会**主动缩小交付范围**（下发这五个效果 id 会被模块判"参数非法"），需在 issue #45 里明确，不能悄悄做。具体裁剪方案留待用户确认。
+- 优化等级：`OPTIMIZE(8,SIZE)` 必需；`(2,SIZE)` 下 core 单核就超预算。
+- 内存模型必须 **LARGE**：`mc_config_t` 192 B + `mc_playback_t` 210 B 装不进 SMALL 的 128 B DATA。LARGE 下 xdata 936 B，1 KB SRAM 装得下。
+- 复现：`python firmware-module/module/build.py`。
+
+### 13.6 PWM 频率与位宽推导（工程值）
+
+系统时钟 24 MHz（1T 8051）。PWMA 配置为 8 位、预分频 1、周期 256 拍：
+
+```
+周期 = 256 个系统时钟
+频率 = 24,000,000 Hz / 256 = 93,750 Hz ≈ 93.75 kHz
+分辨率 = 8 位（duty 0..255，与效果亮度 0..255 同幅）
+```
+
+远高于手机快门范围，拍摄无滚动黑条。15 位满量程约 732 Hz 会出现滚动黑条，故禁止（`module-frame-spec.md` §9）。
+
+## 14 不在本规范内的事
+
+- **模块 OTA**：物理不可能。STC 的 ISP 是双向协议（需 P3.0+P3.1 回读握手），单线做不到。
+  量产必须用夹具在装配前烧录，**PCB 上必须留 4 个测试点：P3.0 / P3.1 / VCC / GND**。
+- **热插拔检测**：单线下无回程，主板无法感知模块缺失。
+- **能力上报**：`channel_count` 由配置静态声明，不是探测结果。换板后旧配置可能越界——主板校验必须用**协议允许的上限**，不能用描述符里的值。

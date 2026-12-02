@@ -41,11 +41,11 @@
 /* ---- globals ----------------------------------------------------------- */
 
 static mc_shell_t g_shell;
-static mc_shell_rx_buf_t g_rx;
+static mc_shell_rx_buf_t data g_rx;
 static mc_shell_assembler_t g_as;
 
 /* Latest duty per channel, written to PWM registers each tick. */
-static mc_u8 xdata g_duty[MODULE_CHANNEL_MAX];
+static mc_u8 data g_duty[MODULE_CHANNEL_MAX];
 static mc_u8 g_channel_count;
 
 /* ---- UART1: ISR only pushes bytes into the ring buffer ----------------- */
