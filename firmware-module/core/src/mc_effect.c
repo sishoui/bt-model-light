@@ -1,29 +1,27 @@
-/* LED effect evaluation, brightness composition and gamma. See mc_effect.h.
+/* LED effect evaluation, brightness composition and gamma.
  *
- * Two portability rules govern this file, and breaking either is silent:
+ * Pure math: given an effect's parameters and a phase in milliseconds, return
+ * an 8-bit level. No timers, no PWM registers, no globals -- the module shell
+ * owns all three. That is what makes the breathing curve and the gamma order
+ * testable on the host (ADR-0039 section 9).
  *
- * 1. Integer promotion. On C51 `int` is 16 bit signed, so a product of two
- *    unsigned chars promotes to a signed 16-bit int and 255*255 = 65025
- *    overflows to negative. Every multiply here casts its operands to mc_u16
- *    first; two mc_u16 promote to *unsigned* int on C51, which holds 65025.
+ * Composition order is fixed and must stay that way (module-frame-spec.md
+ * section 8):
  *
- * 2. Explicit truncation. On gcc mc_u16 promotes to a 32-bit int, so an
- *    overflowing multiply would wrap only on C51 and the candle would flicker
- *    differently on the module than in the test. Every multiply that is meant
- *    to wrap is cast back to mc_u16 at that point.
+ *   level = effect_level * master_brightness / 255     <- composite first
+ *   if (power == 0) level = 0
+ *   duty  = (level * level + level) >> 8               <- gamma second
+ *   if (level > 0 && duty == 0) duty = 1               <- clamp
  *
- * Ratios of the form (value * 512) / period or (level * t) / fade cannot be
- * kept in 16 bits -- 10000 * 512 alone is 20 bits -- so those few go through
- * mc_u32. They run once per channel per tick, which section 13.4's cycle
- * budget absorbs; the alternative is a 24-bit long division by hand.
+ * Gamma second because human perception is roughly a power law: scaling an
+ * already-gamma-corrected value over-darkens everything below full brightness.
  *
  * C89: locals declared at block top, no float, no printf, no SFR.
  */
 #include "mc_effect.h"
 
 /* Half-wave sine, 32 steps over 0..pi, 0..255. Walked backwards for the
- * falling half. 33 bytes beats a sinf call and beats 256 entries of flash.
- */
+ * falling half. 33 bytes beats a sinf call and beats 256 entries of flash. */
 static const mc_u8 MC_SINE[33] = {
       0,   1,   2,   5,  10,  15,  21,  29,
      37,  47,  57,  67,  79,  90, 103, 115,
@@ -102,8 +100,7 @@ mc_u8 mc_render_duty(mc_u8 effect_level, const mc_state_t *state)
 /* Deterministic hash: same phase and channel give the same value on the module
  * and in the test, which is the only way the candle is testable at all. Every
  * wrap is explicit so C51's 16-bit unsigned multiply and gcc's 32-bit promote
- * agree.
- */
+ * agree. */
 static mc_u8 mc_hash8(mc_u16 x)
 {
     mc_u16 h;
@@ -145,8 +142,7 @@ static mc_u8 fx_blink(const mc_u8 *p, mc_u16 phase)
 
 /* FADE: ramp 0 -> level over fade_ms, then hold at level for the same span.
  * A ramp-and-hold rather than a triangle: the between-step crossfade is the
- * module's own business, this effect is the shape *within* a step.
- */
+ * module's own business, this effect is the shape *within* a step. */
 static mc_u8 fx_fade(const mc_u8 *p, mc_u16 phase)
 {
     mc_u16 fade_ms;
@@ -168,8 +164,7 @@ static mc_u8 fx_fade(const mc_u8 *p, mc_u16 phase)
 
 /* BREATH: min..max over period_ms, sine or triangle.
  * Position runs 0..511 over one cycle; the waveform maps it to 0..255 and the
- * result is interpolated between min and max.
- */
+ * result is interpolated between min and max. */
 static mc_u8 fx_breath(const mc_u8 *p, mc_u16 phase)
 {
     mc_u16 period_ms;
@@ -200,12 +195,7 @@ static mc_u8 fx_breath(const mc_u8 *p, mc_u16 phase)
     pos = (mc_u16)scaled;
 
     if (waveform == 0) {
-        /* Rising half walks the table forward, falling half walks it back.
-         * The mirror is about pos == 256, so the falling index is
-         * (512 - pos) >> 3: 32 at the peak (255), 16 at pos 384 (the mirror
-         * of 128), 0 at pos 511. Using 511 here skews the whole fall by one
-         * table step and the breath visibly lurches after the peak.
-         */
+        /* Rising half walks the table forward, falling half walks it back. */
         if (pos <= 256u) {
             idx = (mc_u8)(pos >> 3);
         } else {
@@ -222,8 +212,7 @@ static mc_u8 fx_breath(const mc_u8 *p, mc_u16 phase)
 }
 
 /* STROBE: `count` pulses per period_ms, each pulse a quarter of its slot.
- * The clamp to >= 1 ms keeps a 20-pulse 5000 ms period from a zero slot.
- */
+ * The clamp to >= 1 ms keeps a 20-pulse 5000 ms period from a zero slot. */
 static mc_u8 fx_strobe(const mc_u8 *p, mc_u16 phase)
 {
     mc_u16 period_ms;
@@ -261,8 +250,7 @@ static mc_u8 fx_strobe(const mc_u8 *p, mc_u16 phase)
 
 /* CANDLE: base_level with a bounded jitter, re-drawn every 1000/speed ms.
  * Depth caps the excursion, and a lit candle never reaches 0: user story 15
- * is explicit that dark candle segments read as "broken", not as "flame".
- */
+ * is explicit that dark candle segments read as "broken", not as "flame". */
 static mc_u8 fx_candle(const mc_u8 *p, mc_u16 phase, mc_u8 channel_index)
 {
     mc_u8 base;
@@ -341,8 +329,7 @@ mc_u8 mc_effect_level(const mc_effect_t *e, mc_u16 phase_ms,
 /* --- module-scope effects ----------------------------------------------- */
 
 /* CHASE: a window `width` channels wide advances one channel per period_ms.
- * One channel degenerates to BLINK at half period (section 7).
- */
+ * One channel degenerates to BLINK at half period (section 7). */
 static mc_u8 fx_chase(const mc_u8 *p, mc_u16 phase_ms, mc_u8 channel_index,
                       mc_u8 channel_count)
 {
@@ -394,9 +381,7 @@ static mc_u8 fx_chase(const mc_u8 *p, mc_u16 phase_ms, mc_u8 channel_index,
  * dark for the rest, with a fade_ms ramp on both edges.
  *
  * duty 99 => nearly continuously lit (slow alternation), duty 1 => a brief
- * flash per slot. That is the knob user story 12 asks for.
- * One channel degenerates to BLINK at the same on-time (section 7).
- */
+ * flash per slot. */
 static mc_u8 fx_nav(const mc_u8 *p, mc_u16 phase_ms, mc_u8 channel_index,
                     mc_u8 channel_count)
 {
