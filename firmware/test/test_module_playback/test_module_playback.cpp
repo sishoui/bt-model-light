@@ -283,6 +283,73 @@ void test_pin_removed_stops_advancing(void) {
     TEST_ASSERT_EQUAL_UINT16(0, moduleLinkTestByteCount(1));
 }
 
+// ---- dropped-frame recovery ---------------------------------------------
+
+// The module link is one-way with no ACK, so a dropped STEP is inevitable.
+// The design answer (module-frame-spec section 5) is that every STEP carries
+// the step's *complete* parameters: losing one frame costs one step, and the
+// next STEP re-anchors everything. This test drops a frame on purpose and
+// asserts the following switch is still correct.
+void test_dropped_step_only_costs_one_step(void) {
+    uint8_t payload[MC_CONFIG_PAYLOAD_MAX];
+    uint8_t len = build_payload(payload, 3, 1, MC_LOOP_LOOP);
+
+    reset_world((uint8_t)(1u << 0));
+    write_config(0, payload, len);
+    for (uint8_t i = 0; i < 4; i++) {
+        moduleConfigPollForward();
+        modulePlaybackTick(10);
+        moduleLinkPump();
+    }
+    clear_stream();
+
+    // Step 0 -> 1 while the link is busy: the timeline advances and the STEP
+    // sits in the queue. Flipping the pin to a strip drops it on dequeue —
+    // exactly what a yanked wire looks like to the host.
+    moduleLinkTestSetBusy(true);
+    for (uint8_t i = 0; i < 100; i++) {
+        modulePlaybackTick(10);
+        moduleLinkPump();
+    }
+    moduleLinkSetPinMask(0x00);
+    moduleLinkTestSetBusy(false);
+    modulePlaybackTick(10);
+    moduleLinkPump();
+
+    // Back on the module line: the next boundary must carry step 2 whole,
+    // not a delta from the step the module is still showing.
+    moduleLinkSetPinMask((uint8_t)(1u << 0));
+    clear_stream();
+    for (uint8_t i = 0; i < 110; i++) {
+        modulePlaybackTick(10);
+        moduleLinkPump();
+    }
+
+    TEST_ASSERT_EQUAL_UINT8(2, modulePlaybackStep(0));
+    uint8_t types[8];
+    TEST_ASSERT_EQUAL_UINT8(1, take_frames(0, types, sizeof(types)));
+    TEST_ASSERT_EQUAL_HEX8(MODULE_FRAME_STEP, types[0]);
+    // And the frame is a full step: step index + 6-byte step header + 1
+    // channel slot (2) + SOLID's single param byte = 10 payload bytes.
+    uint8_t bytes[64];
+    uint16_t n = moduleLinkTestTakeBytes(0, bytes, sizeof(bytes));
+    mc_u8 addr, type, plen;
+    const mc_u8 *pl;
+    mc_u16 consumed;
+    TEST_ASSERT_EQUAL(MC_OK, mc_frame_parse(bytes, n, &addr, &type, &pl,
+                                            &plen, &consumed));
+    // Payload layout: [step_index][duration_s:2][fade][loop_mode]
+    // [module_effect_id][module_param_len][effect_id][param_len][param]
+    TEST_ASSERT_EQUAL_UINT8(2, pl[0]);          // step index
+    TEST_ASSERT_EQUAL_UINT8(10, plen);
+    TEST_ASSERT_EQUAL_UINT8(1, pl[1]);          // duration_s low byte = 1s
+    TEST_ASSERT_EQUAL_UINT8(0, pl[3]);          // fade
+    TEST_ASSERT_EQUAL_UINT8(MC_LOOP_LOOP, pl[4]);
+    TEST_ASSERT_EQUAL_UINT8(LED_EFF_NONE, pl[5]);
+    TEST_ASSERT_EQUAL_UINT8(LED_EFF_SOLID, pl[7]);
+    TEST_ASSERT_EQUAL_UINT8(3, pl[9]);          // level for step 2
+}
+
 // ---- seek ----------------------------------------------------------------
 
 void test_seek_request_is_honoured_on_the_next_tick(void) {
@@ -356,6 +423,7 @@ int main(int, char **) {
     RUN_TEST(test_strip_pin_receives_nothing);
     RUN_TEST(test_new_module_pin_starts_at_step_zero);
     RUN_TEST(test_pin_removed_stops_advancing);
+    RUN_TEST(test_dropped_step_only_costs_one_step);
     RUN_TEST(test_seek_request_is_honoured_on_the_next_tick);
     RUN_TEST(test_seek_clamps_out_of_range_step);
     RUN_TEST(test_seek_is_dropped_when_the_pin_becomes_a_strip);
