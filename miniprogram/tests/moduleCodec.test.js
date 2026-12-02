@@ -82,6 +82,73 @@ describe('moduleCodec', () => {
     expect(Array.from(out)).toEqual(Array.from(bytes([0x02, 0x01, 0x01, 0x01, 0x01, 0x00, 0x00, 0x01, 0x00, 0x00, 0x20, 0x01, 0x00])))
   })
 
+  // ---- 跨端一致：期望值来自 C 参考实现，不是 JS 自己 ----
+  //
+  // 这一条与上面的"手算字节"不同：它来自 `firmware-module/core/src/mc_step.c`
+  // 的 `mc_config_encode()` 实际跑出来的输出（含 loop_mode v2 布局、模块级
+  // NAV、PINGPONG、fade=255 边界）。两端各写一份编码器时，最容易出现"各自
+  // 自洽但字节不同"的偏差——那在真机上只表现为"模块灯不对"，CI 抓不到。
+  // 把 C 的真实输出钉在这里，任何一端改动都会当场红。
+  test('encode：与 C 参考实现逐字节一致（2 通道 2 步，NAV + PINGPONG + 边界值）', () => {
+    const cfg = {
+      channelCount: 2,
+      stepCount: 2,
+      steps: [
+        {
+          duration: 5,
+          fade: 10,
+          loopMode: 1,
+          moduleEffect: null,
+          channels: [
+            { effect: 'SOLID', params: { level: 128 } },
+            { effect: 'BLINK', params: { level: 200, on_ms: 250, off_ms: 500 } },
+          ],
+        },
+        {
+          duration: 60,
+          fade: 255,
+          loopMode: 2,
+          moduleEffect: { name: 'NAV', params: { period_ms: 2000, duty: 50, fade_ms: 20 } },
+          channels: [
+            { effect: null, params: {} },
+            { effect: null, params: {} },
+          ],
+        },
+      ],
+    }
+    // 由 mc_config_encode() 产出，逐字节抄录。
+    const cReference = [
+      0x02, 0x01, 0x02, 0x02, // version, module_type, channel_count, step_count
+      0x05, 0x00, 0x0a, 0x01, 0x00, 0x00, // step 0: 5s, fade 10, loop, no module fx
+      0x20, 0x01, 0x80, //   SOLID level 128
+      0x21, 0x05, 0xc8, 0xfa, 0x00, 0xf4, 0x01, //   BLINK 200 / 250ms / 500ms
+      0x3c, 0x00, 0xff, 0x02, 0x27, 0x04, 0xd0, 0x07, 0x32, 0x14, // step 1: 60s, fade 255, pingpong, NAV 2000/50/20
+      0x00, 0x00, 0x00, 0x00, // both channels off
+    ]
+    expect(Array.from(encodeModuleConfig(cfg))).toEqual(cReference)
+  })
+
+  test('decode：C 参考字节 → 对象（跨端解码一致）', () => {
+    const cReference = Uint8Array.from([
+      0x02, 0x01, 0x02, 0x02,
+      0x05, 0x00, 0x0a, 0x01, 0x00, 0x00,
+      0x20, 0x01, 0x80,
+      0x21, 0x05, 0xc8, 0xfa, 0x00, 0xf4, 0x01,
+      0x3c, 0x00, 0xff, 0x02, 0x27, 0x04, 0xd0, 0x07, 0x32, 0x14,
+      0x00, 0x00, 0x00, 0x00,
+    ])
+    const obj = decodeModuleConfig(cReference)
+    expect(obj.stepCount).toBe(2)
+    expect(obj.steps[1].duration).toBe(60)
+    expect(obj.steps[1].fade).toBe(255)
+    expect(obj.steps[1].loopMode).toBe(2)
+    expect(obj.steps[1].moduleEffect).toEqual({ name: 'NAV', params: { period_ms: 2000, duty: 50, fade_ms: 20 } })
+    expect(obj.steps[1].channels).toEqual([
+      { effect: null, params: {} },
+      { effect: null, params: {} },
+    ])
+  })
+
   // ---- 解码：手算字节 → 对象 ----
 
   test('decode：SOLID 手算字节 → 对象', () => {
