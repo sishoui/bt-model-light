@@ -1,0 +1,10 @@
+{
+    "name": "mc_shell",
+    "version": "0.1.0",
+    "description": "Module firmware shell: ring buffer, frame assembly/resync, CONFIG/STEP/STATE dispatch. Pure C, no SFR; compiled by both Keil C51 (module/main.c) and the host native test build.",
+    "license": "MIT",
+    "build": {
+        "srcDir": "src",
+        "includeDir": "include"
+    }
+}
