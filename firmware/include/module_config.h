@@ -22,6 +22,7 @@
 #include <stdbool.h>
 
 #include "mc_types.h"
+#include "mc_step.h"      // mc_config_t（换步时间轴要读步骤表）
 #include "module_link.h"   // MODULE_LINK_PIN_COUNT
 
 #ifdef __cplusplus
@@ -73,6 +74,17 @@ void moduleConfigPollPersist(uint32_t now_ms);
 // 把某引脚已保存的配置重新排进转发队列。模块自身不落盘，上电后要等主控
 // 补发 CONFIG（module-frame-spec §13.3）；引脚从灯带切回模块线时同理。
 void moduleConfigForwardPin(uint8_t pin);
+
+// 取出某引脚已保存的模块配置（解码后的结构）。
+//
+// 给换步时间轴用（#46）：主控要按步骤表决定下一帧 STEP 发哪一步，就必须能
+// 读到 duration_s / loop_mode。返回 true 表示该引脚有配置且拷贝成功。
+// 解码结果由模块侧同一个解码器产生，与写进来的字节等价。
+bool moduleConfigGet(uint8_t pin, mc_config_t *out);
+
+// 给换步时间轴用：某引脚当前配置的"代"（每次写入 / 复位 / 恢复都会变）。
+// 时间轴缓存了解码后的配置时用它判断是否需要重新取，避免每轮都解码 200 B。
+uint8_t moduleConfigGen(uint8_t pin);
 
 // 把当前全部配置编码成持久化 blob。返回字节数，0 表示缓冲不够。
 size_t moduleConfigEncodeBlob(uint8_t *out, size_t cap);

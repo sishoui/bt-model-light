@@ -175,6 +175,15 @@ const EFFECT_PARAMS = {
    never collide, so cross-target preset application can be rejected. */
 const LED_EFF_SEG = { min: 0x20, max: 0x3F };
 
+/* ---- module config (module-frame-spec.md section 4) ---- */
+const MODULE_CONFIG = {
+  version: 2,  // v2: step carries loop_mode after fade (issue #46)
+  typeLed: 0x01,
+  channelMax: 4,
+  stepMax: 5,
+  loopModes: { ONCE: 0, LOOP: 1, PINGPONG: 2 },
+};
+
 const LED_EFF = {
   SOLID: 0x20,  // 常亮（单通道固定亮度）
   BLINK: 0x21,  // 闪烁（亮灭切换）
@@ -290,5 +299,6 @@ module.exports = {
   LED_EFF_SEG,
   LED_EFF,
   LED_EFFECT_PARAMS,
+  MODULE_CONFIG,
   LIMITS,
 };
