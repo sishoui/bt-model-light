@@ -22,6 +22,7 @@
 #include "notify.h"
 #include "config_persist.h"
 #include "master_output.h"
+#include "module_config.h"
 #include "ota_service.h"
 
 // ATT MTU 23 -> 20-byte notify/write chunk (frame-spec.md). This is the
@@ -212,6 +213,9 @@ static void handle_reset_default(uint8_t seq) {
     sPersistDirty = false;
     sPersistAttempts = 0;
     configPersistErase();
+    // 模块配置同属设备配置的一部分（ADR-0039 §6）：复位时一并清空，
+    // 否则灯带回了出厂态、模块还留着上一份编排。
+    moduleConfigReset();
     config_load_factory_default(sCfg);
     composition_init(sCfg, sPb);
     xSemaphoreGive(sCfgLock);
@@ -256,6 +260,65 @@ static void handle_get_pin_caps(uint8_t seq) {
     if (n > 0) notify_send(frame, n);
 }
 
+// 引脚类型掩码（ADR-0039）：bit i = 1 表示引脚 i 是模块线。模块配置的
+// 写入/读回都以它为准——灯带引脚没有模块链路。
+static uint8_t modulePinMask() {
+    uint8_t mask = 0;
+    if (!sCfg) return 0;
+    for (uint8_t pin = 0; pin < PIN_COUNT; pin++) {
+        if (sCfg->pins[pin].type == CONFIG_PIN_MODULE) mask |= (uint8_t)(1u << pin);
+    }
+    return mask;
+}
+
+// WRITE_MODULE_CONFIG（0x0C，frame-spec.md）：payload = [pin][CONFIG payload]。
+// 校验通过后只写 RAM 并安排转发，转发与落盘都由 frame task 执行
+// （ADR-0039 §8 的单上下文串行 + ADR-0030 的落盘延后）。
+static void handle_write_module_config(uint8_t seq, const uint8_t *payload,
+                                       size_t len) {
+    uint32_t now = (uint32_t)(xTaskGetTickCount() * portTICK_PERIOD_MS);
+    mc_result_t rc = moduleConfigHandleWrite(payload, len, modulePinMask(), now);
+    if (rc != MC_OK) {
+        // 模块解码器的结构错误统一映射为「参数非法」：对 App 来说就是
+        // "这份配置不能用"，具体是版本/长度/效果 ID 的哪一种由设备日志
+        // 侧排查（单向链路本来也没有更细的回传价值）。
+        notify_status(NOTIFY_STATUS_ERROR, ERR_INVALID_PARAMETER, seq);
+        return;
+    }
+    notify_status(NOTIFY_STATUS_OK, CMD_WRITE_MODULE_CONFIG, seq);
+}
+
+// READ_MODULE_CONFIG（0x0D）：payload = [pin]；回 cmd=0x0D 帧，
+// 负载 = [pin][CONFIG payload]，与写入字节完全一致。
+//
+// 只要求引脚有已保存的配置，不要求它当前仍是模块线：用户把引脚切回灯带后
+// 那份模块配置仍保留在 RAM/Storage（切换类型不丢配置，与 pin.power 同口径），
+// 读回必须能拿到，否则"写入后可原样读回"就被类型切换破坏了。
+static void handle_read_module_config(uint8_t seq, const uint8_t *payload,
+                                      size_t len) {
+    if (len != 1) {
+        notify_status(NOTIFY_STATUS_ERROR, ERR_INVALID_PARAMETER, seq);
+        return;
+    }
+    uint8_t pin = payload[0];
+    if (pin >= PIN_COUNT) {
+        notify_status(NOTIFY_STATUS_ERROR, ERR_INVALID_PARAMETER, seq);
+        return;
+    }
+    // Static buffers: BTC 任务栈小（同 notify_status 的说明）。
+    static uint8_t buf[1 + MODULE_CONFIG_PAYLOAD_MAX];
+    size_t n = moduleConfigBuildRead(pin, buf, sizeof(buf));
+    if (n == 0) {
+        // 该引脚从没写过模块配置：没有可回读的字节。
+        notify_status(NOTIFY_STATUS_ERROR, ERR_INVALID_PARAMETER, seq);
+        return;
+    }
+    static uint8_t frame[FRAME_TOTAL_MAX];
+    size_t fn = notify_build_frame(frame, sizeof(frame), CMD_READ_MODULE_CONFIG,
+                                   seq, buf, n);
+    if (fn > 0) notify_send(frame, fn);
+}
+
 // OTA (0xF0, ADR-0034): payload[0] selects BEGIN/DATA/END/ABORT. Session
 // legality lives in ota_protocol.c (native-tested); the partition writes in
 // ota_service.cpp. Replying OK per frame gives the app a stop-and-wait
@@ -275,7 +338,8 @@ static void dispatch_frame(const parsed_frame_t *fr) {
     const uint8_t *pl = fr->payload;
     size_t len = fr->len;
     // 升级期间拒绝会与 flash 写交错或打断播放的命令（ADR-0034）。
-    // GET_VERSION / READ_STATUS / SET_POWER / SET_BRIGHTNESS 保持可用。
+    // 模块配置与设备配置同属 flash 落盘路径，一并拒绝；GET_VERSION /
+    // READ_STATUS / SET_POWER / SET_BRIGHTNESS 保持可用。
     if (otaServiceBusy()) {
         switch (fr->cmd) {
             case CMD_WRITE_CONFIG:
@@ -283,6 +347,8 @@ static void dispatch_frame(const parsed_frame_t *fr) {
             case CMD_APPLY:
             case CMD_TRIGGER_STEP:
             case CMD_RESET_DEFAULT:
+            case CMD_WRITE_MODULE_CONFIG:
+            case CMD_READ_MODULE_CONFIG:
                 notify_status(NOTIFY_STATUS_ERROR, ERR_INVALID_STATE, fr->seq);
                 return;
             default:
@@ -301,6 +367,12 @@ static void dispatch_frame(const parsed_frame_t *fr) {
         case CMD_GET_PIN_CAPS:   handle_get_pin_caps(fr->seq); break;
         case CMD_SET_BRIGHTNESS: handle_set_brightness(fr->seq, pl, len); break;
         case CMD_SET_POWER:      handle_set_power(fr->seq, pl, len); break;
+        case CMD_WRITE_MODULE_CONFIG:
+            handle_write_module_config(fr->seq, pl, len);
+            break;
+        case CMD_READ_MODULE_CONFIG:
+            handle_read_module_config(fr->seq, pl, len);
+            break;
         case CMD_OTA:            handle_ota(fr->seq, pl, len); break;
         default:
             notify_status(NOTIFY_STATUS_ERROR, ERR_UNSUPPORTED_COMMAND, fr->seq);

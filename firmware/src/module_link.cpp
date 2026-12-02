@@ -6,9 +6,9 @@
 // 共用一份让"主控发什么 = 模块期望什么"成为编译期事实。
 //
 // 本 TU 只 include 模块侧的生成头（module_protocol_gen.h）。主控的
-// protocol_gen.h 与它在 LED_SCOPE_CHANNEL/LED_SCOPE_MODULE 上有重名
-// （前者是 enum 成员、后者是 #define），两个头不能进同一个 TU；本文件用
-// module_link.h 的 MODULE_LINK_PIN_COUNT 就够，不需要 PIN_COUNT。
+// protocol_gen.h 与本层互不依赖：本文件用 module_link.h 的
+// MODULE_LINK_PIN_COUNT 就够，不需要 PIN_COUNT。两个生成头现在可以共存
+// （作用域宏已分到 MC_SCOPE_* / LED_SCOPE_* 两套名字）。
 
 #include "module_link.h"
 

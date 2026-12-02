@@ -169,10 +169,27 @@ if (level > 0 && duty == 0) duty = 1
    `firmware/include/protocol_gen.h`（灯带表 + LED 段 ID/长度表）、
    `firmware-module/include/module_protocol_gen.h`（C89/ASCII，宏而非表）、
    `miniprogram/utils/protocol_gen.js`（两套表）；段边界、长度和与重复 ID 由生成期断言兜底。
-3. 主固件：模块链路编码器 + TX 驱动 + `/modules.bin`（可用第二个 USB-TTL 抓帧独立验证，不依赖 STC 存在）。
+3. 主固件：模块链路编码器 + TX 驱动（已完成，见 #43）+ `/modules.bin` 持久化与
+   0x0C/0x0D（已完成，见 #44：`firmware/src/module_config.cpp` 复用模块侧
+   `mc_config_decode()` 做半结构校验，落盘与转发都在 frame task，避免 BTC 回调
+   直接操作链路队列）。可用第二个 USB-TTL 抓帧独立验证，不依赖 STC 存在。
 4. ~~共享纯 C 核心：帧编解码 / CRC8 / 8 个效果 / gamma~~（已完成，见 #42）：
    `firmware-module/core/`，Keil 与 native 编译同一份源码，Unity 用例进 CI（数量见 `pio test` 输出）；
    Keil 编译验证与实测 code size 见 `firmware-module/README.md`。
 5. 模块固件：Keil C51 工程外壳（UART ISR + 4 路 PWM + 主循环），链接第 4 步的核心。
-6. 小程序：引脚类型 + 模块通道编辑器。
+6. 小程序：引脚类型 + 模块通道编辑器（模块配置读写客户端已完成，见 #44：
+   `miniprogram/utils/moduleConfigClient.js`）。
 7. 真机 smoke test（见 `docs/smoke-test.md` 第九节）。
+
+## 实施备注（#44，协议 1.3）
+
+- **作用域宏改名**：模块生成头原先把作用域发成 `LED_SCOPE_*`，与主控头的同名枚举
+  冲突，两个生成头无法进同一个 TU。主控要复用模块解码器就必须改，现为
+  `MC_SCOPE_*`（生成器里 `led_scope_c_name(scope, 'MC_SCOPE')`）。
+- **落盘格式**：`/modules.bin` = `magic("BTMC") + version + flags + body_len:2 + body + crc16`，
+  body 为 8 个 `(len:1 + bytes)` 槽位；恢复时每份 payload 再过一次解码器，
+  坏条目整份放弃（不加载"主控放行、模块会丢"的配置）。
+- **转发时机**：0x0C 只改 RAM 并置待发位，frame task 的 `moduleConfigPollForward()`
+  才入链路队列。每引脚一个世代号，避免发送期间的同引脚新写入被旧快照收尾时清掉。
+- **读回的前置条件**：该引脚当前必须仍是模块线且有已保存配置，否则回 `0x04`。
+  `READ_MODULE_CONFIG` 的响应是 cmd=0x0D 的命令帧（不走 STATUS_NOTIFY）。

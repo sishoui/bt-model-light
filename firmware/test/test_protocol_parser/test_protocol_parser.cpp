@@ -311,6 +311,9 @@ void test_parser_cmd_known(void) {
     TEST_ASSERT_TRUE(parser_cmd_known(CMD_GET_VERSION));
     TEST_ASSERT_TRUE(parser_cmd_known(CMD_WRITE_CONFIG));
     TEST_ASSERT_TRUE(parser_cmd_known(CMD_OTA));
+    // protocol 1.3 新增：模块配置读写（旧固件没有它们，回 0x02）。
+    TEST_ASSERT_TRUE(parser_cmd_known(CMD_WRITE_MODULE_CONFIG));
+    TEST_ASSERT_TRUE(parser_cmd_known(CMD_READ_MODULE_CONFIG));
     TEST_ASSERT_FALSE(parser_cmd_known(0x55));
     TEST_ASSERT_FALSE(parser_cmd_known(0x00));
 }

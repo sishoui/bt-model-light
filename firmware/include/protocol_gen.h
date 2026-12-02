@@ -2,7 +2,7 @@
 // Source of truth: protocol/*.csv + protocol/frame-spec.md. Regenerate: python protocol/codegen/generate.py
 // Project: sishoui/bt-model-light
 //
-// protocol_version 1.2 (released 2026-11-26)
+// protocol_version 1.3 (released 2026-12-02)
 // firmware_version 0.4 (released 2026-11-27)
 // app_version     0.5 (released 2026-11-27)
 
@@ -18,8 +18,8 @@ extern "C" {
 
 /* ---- versions (versions.csv) ---- */
 #define PROTOCOL_VERSION_MAJOR 1
-#define PROTOCOL_VERSION_MINOR 2
-#define PROTOCOL_VERSION_STRING "1.2"
+#define PROTOCOL_VERSION_MINOR 3
+#define PROTOCOL_VERSION_STRING "1.3"
 #define FIRMWARE_VERSION_MAJOR 0
 #define FIRMWARE_VERSION_MINOR 4
 #define FIRMWARE_VERSION_STRING "0.4"
@@ -59,10 +59,12 @@ extern "C" {
 #define CMD_GET_PIN_CAPS     0x09  /* 读每引脚能力（灯珠数） */
 #define CMD_SET_BRIGHTNESS   0x0A  /* 设置整机亮度：所有引脚统一缩放（0-255） */
 #define CMD_SET_POWER        0x0B  /* 设置整机开关：0=关（输出全黑，不改各引脚状态）/1=开 */
+#define CMD_WRITE_MODULE_CONFIG 0x0C  /* 写外设模块配置：引脚索引 + 模块 CONFIG payload（半结构校验后落盘并转发） */
+#define CMD_READ_MODULE_CONFIG 0x0D  /* 读回外设模块配置：回 [引脚索引][模块 CONFIG payload] 原样字节 */
 #define CMD_STATUS_NOTIFY    0x81  /* notify 回传状态/错误/进度 */
 #define CMD_OTA              0xF0  /* BLE 固件升级：负载首字节为子命令（见 ota.csv / ADR-0034） */
 
-#define CMD_COUNT 13
+#define CMD_COUNT 15
 
 /* ---- command direction ---- */
 typedef enum {
@@ -89,6 +91,8 @@ static const cmd_entry_t CMD_TABLE[] = {
     { 0x09, "GET_PIN_CAPS", CMD_DIR_APP_TO_FW },
     { 0x0A, "SET_BRIGHTNESS", CMD_DIR_APP_TO_FW },
     { 0x0B, "SET_POWER", CMD_DIR_APP_TO_FW },
+    { 0x0C, "WRITE_MODULE_CONFIG", CMD_DIR_APP_TO_FW },
+    { 0x0D, "READ_MODULE_CONFIG", CMD_DIR_APP_TO_FW },
     { 0x81, "STATUS_NOTIFY", CMD_DIR_FW_TO_APP },
     { 0xF0, "OTA", CMD_DIR_BIDIRECTIONAL },
 };

@@ -50,13 +50,16 @@
 #include "boot_button.h"
 #include "led_driver.h"
 #include "master_output.h"
+#include "module_config.h"
+#include "module_config_persist.h"
 #include "module_link.h"
 #include "ota_service.h"
 #include "state_machine.h"
 #include "watchdog.h"
 
-// module_link.h 不 include protocol_gen.h（两套生成头在 LED_SCOPE_* 上重名，
-// 见 firmware/src/module_link.cpp 顶部注释），所以引脚数的一致性在这里钉死。
+// module_link.h 不 include protocol_gen.h（模块头用 MC_SCOPE_*，主控头用
+// LED_SCOPE_* 枚举，名字已分开；但 module_link.h 本就只需要引脚数），
+// 所以引脚数的一致性在这里钉死。
 static_assert(MODULE_LINK_PIN_COUNT == PIN_COUNT,
               "module_link pin count must match the protocol pin count");
 
@@ -87,6 +90,8 @@ static uint8_t modulePinMaskOf(const device_config_t *c) {
 //
 // 新成为模块线的引脚立即收到一帧 STATE：模块上电后要等 STATE 才知道整机
 // 开关与亮度（规格 §6/§13.3），不发就会被上一份配置的亮度或关机状态卡住。
+// 同一时机补发该引脚已保存的模块 CONFIG：模块自己不落盘，断电/换线/切回
+// 模块线之后，它手里那份编排要么没有、要么已经过期。
 static void syncPinOwnership(void) {
     uint8_t mask = modulePinMaskOf(&sConfig);
     if (mask == sOwnedMask) return;
@@ -95,6 +100,9 @@ static void syncPinOwnership(void) {
     ledSetEnabledMask((uint8_t)~mask);
     moduleLinkSetPinMask(mask);
     if (appeared) {
+        for (uint8_t pin = 0; pin < PIN_COUNT; pin++) {
+            if (appeared & (uint8_t)(1u << pin)) moduleConfigForwardPin(pin);
+        }
         moduleLinkSendState(masterGetPower() ? 1 : 0, masterGetBrightness());
     }
 }
@@ -160,12 +168,16 @@ static void frameTask(void *) {
 
         // 模块链路：整机状态变化入队，然后每轮最多发一帧（ADR-0039 §8）。
         // 二者都在帧任务里，这就是"发送在单一上下文串行"的落点。
+        // 模块配置的转发也走这里（0x0C 写入只在 BLE 回调里置位）。
         forwardMasterState();
+        moduleConfigPollForward();
         moduleLinkPump();
 
         // 配置落盘轮询（ADR-0030）：WRITE_CONFIG 只改 RAM，flash 写在这里按
         // 尾部防抖执行，命令路径（含紧随其后的 APPLY）不再等落盘。
         bleServicePollPersist(now_ms);
+        // 模块配置同一口径（0x0C 只改 RAM，落盘在这里防抖执行）。
+        moduleConfigPollPersist(now_ms);
 
         // OTA 提交后的延迟重启（ADR-0034）：留时间让 OK notify 先发出。
         otaServicePollRestart();
@@ -184,6 +196,8 @@ static void bootButtonTask(void *) {
         if (bootButtonPoll()) {
             // 5s long-press complete -> factory reset (ADR-0015).
             configPersistErase();
+            // 模块配置同属设备配置（ADR-0039 §6），复位一并清空。
+            moduleConfigReset();
             config_load_factory_default(&sConfig);
             composition_init(&sConfig, sPlayback);
             // 整机开关/亮度同属出厂态（ADR-0031/0032）：回开机 + 满亮度。
@@ -218,6 +232,11 @@ void setup() {
     // loaded by Load), -1 = corrupt (-> factory default already loaded).
     // Either way sConfig now holds a valid config. Reset playback clocks.
     composition_init(&sConfig, sPlayback);
+
+    // 模块配置（ADR-0039 §12）：与 /config.bin 并列的一份 /modules.bin。
+    // 缺失/损坏时 RAM 保持空（不阻断启动），等小程序重新下发。
+    // 恢复成功的条目在下面按引脚类型补发（模块上电是空的）。
+    (void)moduleConfigPersistLoad();
 
     // 若从 SPIFFS 恢复了用户配置（rc==1），直接进 PLAYING 渲染保存的灯效，
     // 而不是 IDLE 播出厂默认（ADR-0015 修订：重启后保持用户配置）。

@@ -304,10 +304,10 @@ void test_effect_param_len_rejects_foreign_ids(void) {
 }
 
 void test_effect_scope_table(void) {
-    TEST_ASSERT_EQUAL_UINT8(LED_SCOPE_CHANNEL, mc_effect_scope(LED_EFF_SOLID));
-    TEST_ASSERT_EQUAL_UINT8(LED_SCOPE_CHANNEL, mc_effect_scope(LED_EFF_CANDLE));
-    TEST_ASSERT_EQUAL_UINT8(LED_SCOPE_MODULE, mc_effect_scope(LED_EFF_CHASE));
-    TEST_ASSERT_EQUAL_UINT8(LED_SCOPE_MODULE, mc_effect_scope(LED_EFF_NAV));
+    TEST_ASSERT_EQUAL_UINT8(MC_SCOPE_CHANNEL, mc_effect_scope(LED_EFF_SOLID));
+    TEST_ASSERT_EQUAL_UINT8(MC_SCOPE_CHANNEL, mc_effect_scope(LED_EFF_CANDLE));
+    TEST_ASSERT_EQUAL_UINT8(MC_SCOPE_MODULE, mc_effect_scope(LED_EFF_CHASE));
+    TEST_ASSERT_EQUAL_UINT8(MC_SCOPE_MODULE, mc_effect_scope(LED_EFF_NAV));
     TEST_ASSERT_EQUAL_UINT8(MC_EFFECT_ID_UNKNOWN, mc_effect_scope(0x01));
 }
 

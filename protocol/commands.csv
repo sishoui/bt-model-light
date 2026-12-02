@@ -10,5 +10,7 @@ id,name,code,direction,description
 9,GET_PIN_CAPS,0x09,app_to_fw,读每引脚能力（灯珠数）
 10,SET_BRIGHTNESS,0x0A,app_to_fw,设置整机亮度：所有引脚统一缩放（0-255）
 11,SET_POWER,0x0B,app_to_fw,设置整机开关：0=关（输出全黑，不改各引脚状态）/1=开
+12,WRITE_MODULE_CONFIG,0x0C,app_to_fw,写外设模块配置：引脚索引 + 模块 CONFIG payload（半结构校验后落盘并转发）
+13,READ_MODULE_CONFIG,0x0D,app_to_fw,读回外设模块配置：回 [引脚索引][模块 CONFIG payload] 原样字节
 129,STATUS_NOTIFY,0x81,fw_to_app,notify 回传状态/错误/进度
 240,OTA,0xF0,bidirectional,BLE 固件升级：负载首字节为子命令（见 ota.csv / ADR-0034）

@@ -21,13 +21,14 @@
 #include <stddef.h>
 #include <stdbool.h>
 
+#include "mc_types.h"
+
 #ifdef __cplusplus
 extern "C" {
 #endif
 
 // 主控引脚数。与 protocol_gen.h 的 PIN_COUNT 同值；这里不 include 那个头，
-// 是因为它和模块侧生成的 module_protocol_gen.h 在 LED_SCOPE_* 上有一处
-// enum/macro 重名（见 module_link.cpp 顶部注释），两个头不该进同一个 TU。
+// 只是为了让本层保持与设备配置模型无关（它只关心链路，不关心引脚类型）。
 // main.cpp 有一条 static_assert 把两者钉在一起。
 #define MODULE_LINK_PIN_COUNT 8
 

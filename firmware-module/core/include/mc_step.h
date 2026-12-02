@@ -62,7 +62,7 @@ typedef struct {
  */
 mc_u8 mc_effect_param_len(mc_u8 effect_id);
 
-/* LED_SCOPE_CHANNEL or LED_SCOPE_MODULE, or MC_EFFECT_ID_UNKNOWN. */
+/* MC_SCOPE_CHANNEL or MC_SCOPE_MODULE, or MC_EFFECT_ID_UNKNOWN. */
 mc_u8 mc_effect_scope(mc_u8 effect_id);
 
 /* Decode one step from `in` (n bytes available). `channel_count` sizes the

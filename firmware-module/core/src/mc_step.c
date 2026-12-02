@@ -35,10 +35,10 @@ mc_u8 mc_effect_scope(mc_u8 effect_id)
     case LED_EFF_BREATH:
     case LED_EFF_STROBE:
     case LED_EFF_CANDLE:
-        return (mc_u8)LED_SCOPE_CHANNEL;
+        return (mc_u8)MC_SCOPE_CHANNEL;
     case LED_EFF_CHASE:
     case LED_EFF_NAV:
-        return (mc_u8)LED_SCOPE_MODULE;
+        return (mc_u8)MC_SCOPE_MODULE;
     default:
         return (mc_u8)MC_EFFECT_ID_UNKNOWN;
     }
@@ -91,7 +91,7 @@ static mc_result_t decode_channel(const mc_u8 *in, mc_u16 n,
     if (want == (mc_u8)MC_EFFECT_ID_UNKNOWN || want != param_len) {
         return MC_ERR_PARAM;
     }
-    if (mc_effect_scope(in[0]) != (mc_u8)LED_SCOPE_CHANNEL) {
+    if (mc_effect_scope(in[0]) != (mc_u8)MC_SCOPE_CHANNEL) {
         /* A module-scope effect cannot occupy a single channel slot. */
         return MC_ERR_PARAM;
     }
@@ -148,7 +148,7 @@ mc_result_t mc_step_decode(const mc_u8 *in, mc_u16 n, mc_u8 channel_count,
         if (want == (mc_u8)MC_EFFECT_ID_UNKNOWN || want != module_param_len) {
             return MC_ERR_PARAM;
         }
-        if (mc_effect_scope(out->module_effect_id) != (mc_u8)LED_SCOPE_MODULE) {
+        if (mc_effect_scope(out->module_effect_id) != (mc_u8)MC_SCOPE_MODULE) {
             /* A channel-scope effect cannot take over the whole module. */
             return MC_ERR_PARAM;
         }

@@ -240,9 +240,16 @@ def effect_param_bytes(effect: dict) -> int:
     return sum(p["size"] for p in parse_effect_params(effect["params"]))
 
 
-def led_scope_c_name(scope: str) -> str:
-    """CSV scope token -> C enum member. Shared by the host and module headers."""
-    return "LED_SCOPE_MODULE" if scope == "module" else "LED_SCOPE_CHANNEL"
+def led_scope_c_name(scope: str, prefix: str = "LED_SCOPE") -> str:
+    """CSV scope token -> C name. Shared by the host and module headers.
+
+    The two headers use different prefixes: the host header declares an enum
+    (`LED_SCOPE_*`), while the module header needs object-like macros because
+    it is C89 and carries no enum dependency. Same names would break any TU
+    that includes both (the host firmware now does, to validate module configs
+    with the module's own decoder), so the module side is `MC_SCOPE_*`.
+    """
+    return f"{prefix}_MODULE" if scope == "module" else f"{prefix}_CHANNEL"
 
 
 def validate_effect_segment(rows: list[dict], source: str,
@@ -739,13 +746,16 @@ def gen_module_c_header() -> str:
     a(f"#define LED_EFFECT_COUNT {len(led_effects)}")
     a("")
     a("/* ---- effect scope: 0 = one channel, 1 = whole module ---- */")
-    a("#define LED_SCOPE_CHANNEL 0")
-    a("#define LED_SCOPE_MODULE  1")
+    a("/* MC_SCOPE_*, not LED_SCOPE_*: the host header declares those as enum")
+    a("   members, and the host firmware includes both headers to validate")
+    a("   module configs with this side's decoder (ADR-0039 section 7). */")
+    a("#define MC_SCOPE_CHANNEL 0")
+    a("#define MC_SCOPE_MODULE  1")
     a("")
     a("/* ---- param byte count per effect (must match the CSV) ---- */")
     for e in led_effects:
         a(f"#define LED_EFF_{e['name']}_LEN {e['param_bytes']}")
-        a(f"#define LED_EFF_{e['name']}_SCOPE {led_scope_c_name(e['scope'])}")
+        a(f"#define LED_EFF_{e['name']}_SCOPE {led_scope_c_name(e['scope'], 'MC_SCOPE')}")
     a("")
     a("/* ---- param layout: machine-readable schema for each effect ---- */")
     a("/* Type codes mirror the host header's param_type_t; the module has no")

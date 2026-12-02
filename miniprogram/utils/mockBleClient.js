@@ -12,7 +12,7 @@
 
 'use strict'
 
-const { CMD, NOTIFY, PROTOCOL_VERSION } = require('./protocol_gen')
+const { CMD, NOTIFY, ERR, PROTOCOL_VERSION } = require('./protocol_gen')
 
 // ---- 模拟设备常量 ------------------------------------------------------------
 
@@ -35,6 +35,10 @@ function createSimBleClient() {
   // ---- 订阅者 ----
   const _statusSubs = new Set()
   const _stateSubs = new Set()
+  const _frameSubs = new Set()
+  // 模拟的模块配置（引脚 → 字节数组）。0x0C 写入后 0x0D 能原样读回，
+  // 与真固件的 [pin][CONFIG] 回包语义一致（frame-spec.md）。
+  const _moduleCfg = new Map()
 
   // ---- notify 调度工具（setTimeout 模拟异步） --------------------------------
 
@@ -58,6 +62,16 @@ function createSimBleClient() {
     }
   }
 
+  function _emitFrame(evt) {
+    for (const fn of _frameSubs) {
+      try {
+        fn(evt)
+      } catch (e) {
+        /* 同上 */
+      }
+    }
+  }
+
   // 模拟延迟发送 VERSION notify（连接后 ~50ms）。
   function _scheduleVersionNotify() {
     setTimeout(() => {
@@ -74,11 +88,32 @@ function createSimBleClient() {
     }, 50)
   }
 
-  // 模拟命令成功后的 OK notify（~30ms）。
-  function _scheduleOkNotify() {
+  // 模拟命令成功后的 OK notify（~30ms）。code 回显触发的命令码，
+  // 与真固件一致（frame-spec.md STATUS_NOTIFY 布局）。
+  function _scheduleOkNotify(cmd) {
     setTimeout(() => {
       if (!_connected) return
-      _emitStatus({ type: 'ok', code: 0 })
+      _emitStatus({ type: 'ok', code: cmd })
+    }, 30)
+  }
+
+  // 模拟错误回传（~30ms）。
+  function _scheduleError(code) {
+    setTimeout(() => {
+      if (!_connected) return
+      _emitStatus({ type: 'error', code })
+    }, 30)
+  }
+
+  // 模拟 0x0D 的命令响应帧（~30ms）：payload = [pin][CONFIG payload]。
+  function _scheduleReadModuleFrame(pin, bytes) {
+    setTimeout(() => {
+      if (!_connected) return
+      _emitFrame({
+        cmd: CMD.READ_MODULE_CONFIG,
+        seq: _seq,
+        payload: Uint8Array.from([pin].concat(bytes)),
+      })
     }, 30)
   }
 
@@ -149,8 +184,32 @@ function createSimBleClient() {
     }
     // 模拟序列号递增（与真实 client 同构，便于将来加日志）。
     _seq = (_seq + 1) & 0xff
+
+    if (cmd === CMD.WRITE_MODULE_CONFIG) {
+      // payload = [pin][CONFIG payload]；缺引脚/空负载按参数非法处理。
+      const pl = Array.from(payload || [])
+      if (pl.length < 2) {
+        _scheduleError(ERR.INVALID_PARAMETER)
+        return
+      }
+      _moduleCfg.set(pl[0], pl.slice(1))
+      _scheduleOkNotify(cmd)
+      return
+    }
+    if (cmd === CMD.READ_MODULE_CONFIG) {
+      const pl = Array.from(payload || [])
+      const saved = pl.length === 1 ? _moduleCfg.get(pl[0]) : null
+      if (!saved) {
+        // 与真固件同口径：该引脚没有已保存的配置 → 0x04。
+        _scheduleError(ERR.INVALID_PARAMETER)
+        return
+      }
+      _scheduleReadModuleFrame(pl[0], saved)
+      return
+    }
+
     // 不发真 BLE 写，仅模拟 OK notify。
-    _scheduleOkNotify()
+    _scheduleOkNotify(cmd)
   }
 
   // ---- 订阅 ------------------------------------------------------------------
@@ -158,6 +217,11 @@ function createSimBleClient() {
   function onStatus(fn) {
     _statusSubs.add(fn)
     return () => _statusSubs.delete(fn)
+  }
+
+  function onFrame(fn) {
+    _frameSubs.add(fn)
+    return () => _frameSubs.delete(fn)
   }
 
   function onConnectionStateChange(fn) {
@@ -174,6 +238,7 @@ function createSimBleClient() {
     closeAdapter,
     sendCmd,
     onStatus,
+    onFrame,
     onConnectionStateChange,
     // 标记：供页面/工具识别当前 client 是否为模拟。
     isSim: true,

@@ -52,6 +52,7 @@ function createBleClient() {
   // ---- 订阅者集合（页面级 on* 注册） ----
   const _statusSubs = new Set()
   const _stateSubs = new Set()
+  const _frameSubs = new Set()
 
   // 写空口串行队列：同一时刻只有一帧在分片写入。分片交错会让固件的
   // 流式解析器读到半截帧（CRC 全乱），OTA 与自动同步并发时尤其致命
@@ -73,7 +74,18 @@ function createBleClient() {
 
   // ---- 内部：notify 帧到达 → STATUS_NOTIFY 事件分发 ----
   function _dispatchFrame(out) {
-    if (out.cmd !== CMD.STATUS_NOTIFY) return // 其他命令的 notify（v2）暂忽略
+    // 命令响应帧（如 0x0D READ_MODULE_CONFIG）：固件用同一个 cmd 码把
+    // payload 原样回传，不走 STATUS_NOTIFY。交给 onFrame 订阅者配对。
+    // payload 统一成 Uint8Array：FrameParser 交付的是普通数组，订阅者按
+    // 字节处理（slice/偏移）时不该关心这层差异。
+    if (out.cmd !== CMD.STATUS_NOTIFY) {
+      _emitFrame({
+        cmd: out.cmd,
+        seq: out.seq,
+        payload: Uint8Array.from(out.payload || []),
+      })
+      return
+    }
     const p = out.payload
 
     // OTA PROGRESS（ADR-0034）：payload = [0x05][written:u32le][total:u32le]。
@@ -117,6 +129,16 @@ function createBleClient() {
         fn(evt)
       } catch (e) {
         // 单个订阅者异常不影响其他订阅者（页面回调在 wx 环境外抛错会直接崩渲染层）。
+      }
+    }
+  }
+
+  function _emitFrame(evt) {
+    for (const fn of _frameSubs) {
+      try {
+        fn(evt)
+      } catch (e) {
+        /* 同上：订阅者异常隔离 */
       }
     }
   }
@@ -526,6 +548,14 @@ function createBleClient() {
     return () => _statusSubs.delete(fn)
   }
 
+  // 订阅命令响应帧：{ cmd, seq, payload(Uint8Array) }。
+  // 只覆盖「固件用命令码本身回传 payload」的命令（目前是 0x0D 模块配置读回）；
+  // STATUS_NOTIFY（0x81）仍走 onStatus。
+  function onFrame(fn) {
+    _frameSubs.add(fn)
+    return () => _frameSubs.delete(fn)
+  }
+
   // 订阅连接状态变化：{ connected: bool }。返回退订函数。
   function onConnectionStateChange(fn) {
     _stateSubs.add(fn)
@@ -541,6 +571,7 @@ function createBleClient() {
     closeAdapter,
     sendCmd,
     onStatus,
+    onFrame,
     onConnectionStateChange,
     get connected() {
       return _connected

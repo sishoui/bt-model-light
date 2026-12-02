@@ -8,11 +8,20 @@
 
 'use strict'
 
-const { EFF, EFF_SEG, EFFECT_PARAMS, LED_EFF, LED_EFFECT_PARAMS, LED_EFF_SEG } = require('../utils/protocol_gen')
+const { CMD, CMD_DIRECTION, EFF, EFF_SEG, EFFECT_PARAMS, LED_EFF, LED_EFFECT_PARAMS, LED_EFF_SEG } = require('../utils/protocol_gen')
 
 function sumSize(params) {
   return params.reduce((n, p) => n + p.size, 0)
 }
+
+describe('protocol_gen 命令表', () => {
+  test('模块配置读写命令码与 directions 已生成（protocol 1.3）', () => {
+    expect(CMD.WRITE_MODULE_CONFIG).toBe(0x0c)
+    expect(CMD.READ_MODULE_CONFIG).toBe(0x0d)
+    expect(CMD_DIRECTION.WRITE_MODULE_CONFIG).toBe('app_to_fw')
+    expect(CMD_DIRECTION.READ_MODULE_CONFIG).toBe('app_to_fw')
+  })
+})
 
 describe('protocol_gen 效果表', () => {
   test('两段边界与 ADR-0039 一致且互不重叠', () => {

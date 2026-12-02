@@ -309,6 +309,36 @@ describe('bleClient', () => {
     expect(onStatus.mock.calls[0][0]).toEqual({ type: 'error', code: ERR.CRC_ERROR })
   })
 
+  test('命令响应帧（0x0D）走 onFrame，不进 STATUS_NOTIFY 事件', async () => {
+    const onStatus = jest.fn()
+    const onFrame = jest.fn()
+    client.onStatus(onStatus)
+    client.onFrame(onFrame)
+    await client.connect('dev-1')
+    onStatus.mockClear() // 连接时的 VERSION/STATE 不计入
+
+    const cfg = [0x01, 0x01, 0x02, 0x01, 0x20, 0x01, 0x80]
+    notify(wx, buildFrameBytes(CMD.READ_MODULE_CONFIG, 9, [4].concat(cfg)))
+
+    expect(onFrame).toHaveBeenCalledTimes(1)
+    const evt = onFrame.mock.calls[0][0]
+    expect(evt.cmd).toBe(CMD.READ_MODULE_CONFIG)
+    expect(evt.seq).toBe(9)
+    expect(Array.from(evt.payload)).toEqual([4].concat(cfg))
+    expect(onStatus).not.toHaveBeenCalled()
+  })
+
+  test('onFrame 退订后不再收到命令响应帧', async () => {
+    const onFrame = jest.fn()
+    const off = client.onFrame(onFrame)
+    await client.connect('dev-1')
+
+    notify(wx, buildFrameBytes(CMD.READ_MODULE_CONFIG, 1, [0, 0x01]))
+    off()
+    notify(wx, buildFrameBytes(CMD.READ_MODULE_CONFIG, 2, [0, 0x02]))
+    expect(onFrame).toHaveBeenCalledTimes(1)
+  })
+
   test('notify 帧间垃圾字节与坏 CRC 不影响后续帧', async () => {
     const onStatus = jest.fn()
     client.onStatus(onStatus)

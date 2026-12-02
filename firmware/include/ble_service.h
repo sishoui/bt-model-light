@@ -19,6 +19,12 @@
 //   0x06 STOP           -> PLAYING/PREVIEW -> PAUSED, OK notify
 //   0x07 RESET_DEFAULT  -> clear spiffs, IDLE, OK notify
 //   0x09 GET_PIN_CAPS   -> notify each pin's LED count (v2 shape; T6 returns 8x u8)
+//   0x0A SET_BRIGHTNESS -> master brightness, OK notify
+//   0x0B SET_POWER      -> master power gate, OK notify
+//   0x0C WRITE_MODULE_CONFIG -> half-structure-validate a module CONFIG payload
+//                          for one module pin, store in RAM (deferred spiffs),
+//                          queue one CONFIG frame, OK notify
+//   0x0D READ_MODULE_CONFIG  -> reply cmd=0x0D with [pin][saved CONFIG bytes]
 //
 // Unknown commands -> STATUS_NOTIFY ERROR 0x02. Malformed configs ->
 // ERROR 0x03/0x04/0x06. Illegal state transitions -> ERROR 0x05 (ADR-0026).

@@ -2,7 +2,7 @@
  * Source of truth: protocol/effects-led.csv + protocol/module-frame-spec.md.
  * Project: sishoui/bt-model-light
  *
- * protocol_version 1.2 (released 2026-11-26)
+ * protocol_version 1.3 (released 2026-12-02)
  *
  * Target: STC8G1K08A (Keil C51, C89, ASCII-only source).
  * The module renders ONLY these effects; strip effects (0x01-0x1F) are
@@ -47,26 +47,29 @@
 #define LED_EFFECT_COUNT 8
 
 /* ---- effect scope: 0 = one channel, 1 = whole module ---- */
-#define LED_SCOPE_CHANNEL 0
-#define LED_SCOPE_MODULE  1
+/* MC_SCOPE_*, not LED_SCOPE_*: the host header declares those as enum
+   members, and the host firmware includes both headers to validate
+   module configs with this side's decoder (ADR-0039 section 7). */
+#define MC_SCOPE_CHANNEL 0
+#define MC_SCOPE_MODULE  1
 
 /* ---- param byte count per effect (must match the CSV) ---- */
 #define LED_EFF_SOLID_LEN 1
-#define LED_EFF_SOLID_SCOPE LED_SCOPE_CHANNEL
+#define LED_EFF_SOLID_SCOPE MC_SCOPE_CHANNEL
 #define LED_EFF_BLINK_LEN 5
-#define LED_EFF_BLINK_SCOPE LED_SCOPE_CHANNEL
+#define LED_EFF_BLINK_SCOPE MC_SCOPE_CHANNEL
 #define LED_EFF_FADE_LEN 3
-#define LED_EFF_FADE_SCOPE LED_SCOPE_CHANNEL
+#define LED_EFF_FADE_SCOPE MC_SCOPE_CHANNEL
 #define LED_EFF_BREATH_LEN 5
-#define LED_EFF_BREATH_SCOPE LED_SCOPE_CHANNEL
+#define LED_EFF_BREATH_SCOPE MC_SCOPE_CHANNEL
 #define LED_EFF_STROBE_LEN 4
-#define LED_EFF_STROBE_SCOPE LED_SCOPE_CHANNEL
+#define LED_EFF_STROBE_SCOPE MC_SCOPE_CHANNEL
 #define LED_EFF_CANDLE_LEN 3
-#define LED_EFF_CANDLE_SCOPE LED_SCOPE_CHANNEL
+#define LED_EFF_CANDLE_SCOPE MC_SCOPE_CHANNEL
 #define LED_EFF_CHASE_LEN 5
-#define LED_EFF_CHASE_SCOPE LED_SCOPE_MODULE
+#define LED_EFF_CHASE_SCOPE MC_SCOPE_MODULE
 #define LED_EFF_NAV_LEN 4
-#define LED_EFF_NAV_SCOPE LED_SCOPE_MODULE
+#define LED_EFF_NAV_SCOPE MC_SCOPE_MODULE
 
 /* ---- param layout: machine-readable schema for each effect ---- */
 /* Type codes mirror the host header's param_type_t; the module has no

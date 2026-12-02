@@ -166,26 +166,34 @@ blob 总长 = `10 + body_len`。
 
 ## WRITE_MODULE_CONFIG（0x0C）/ READ_MODULE_CONFIG（0x0D）负载
 
-> **状态：规范已定，代码未实现。** 这两个命令码尚未写入 `commands.csv`（`generate.py --check` 因此仍全绿），
-> 实现时再一并加；在那之前固件对 0x0C/0x0D 回 `0x02 不支持的命令`。见 ADR-0039。
+> **状态：已实现（protocol 1.3）。** 旧固件不认识这两个命令码，按 ADR-0009 回
+> `0x02 不支持的命令`；小程序据此降级为「该设备不支持外设模块」，不发任何模块配置。见 ADR-0039。
 
 外设模块（ADR-0039）的通道与步骤配置**不进设备配置 blob**，走这两个独立命令。
 主板不做语义解析，只做半结构校验后原样转发到模块链路。
 
 | 偏移 | 字段 | 长度 | 说明 |
 |---|---|---|---|
-| 0 | `pin` | 1 | 目标引脚索引 0..7，该引脚 `type` 必须为 1 |
+| 0 | `pin` | 1 | 目标引脚索引 0..7。写入要求该引脚当前 `type = 1`（模块线） |
 | 1 | `payload` | `len-1` | 模块 CONFIG 帧的 payload，**原样字节**（见 `module-frame-spec.md` §4） |
 
 - `len < 2` → 固件回 `0x04 参数非法`。
-- `pin` 越界或该引脚 `type != 1` → `0x04 参数非法`。
-- **半结构校验**（主板做，约 20 B 常量表）：
-  - payload 第一个 effect 的 `effect_id`（若有）必须落在 `0x20–0x3F`；
-  - 每个 `param_len` 必须等于 `effects-led.csv` 中该效果声明的长度；
-  - 参数**语义与范围不校验**（模块负责）。
-- 校验失败 → `0x04 参数非法`，模块配置保持不变（不转发）。
-- 校验通过 → 主板落盘 `/modules.bin` + 转发一帧，并回 `STATUS_NOTIFY OK`（seq 回显）。
-- `READ_MODULE_CONFIG` 回同一份字节（`payload = [pin][模块 CONFIG payload]`）。
+- `pin` 越界，或（写入时）该引脚 `type != 1` → `0x04 参数非法`。
+- **半结构校验**（主板做）：payload 必须是一份结构完整的模块 CONFIG（`module-frame-spec.md` §4）——
+  `version = 1`、`module_type = 0x01`、`channel_count` 1..4、`step_count` 1..5，每步
+  `duration_s` 非 0，每个 `effect_id` 落在 `0x20–0x3F` 且作用域匹配（单通道槽位只收
+  channel 级、模块级槽位只收 module 级），每个 `param_len` 等于 `effects-led.csv` 声明的长度。
+  这些由主控用模块侧的同一个解码器 `mc_config_decode()` 判定，**主控接受的字节 = 模块接受的字节**。
+  - 参数**语义与范围不校验**（模块负责）：`period_ms` 超出 100..10000 之类不算非法，
+    过宽的取值必须能通过写入。
+  - 模块级效果为 0 时 `module_param_len` 必须为 0；通道效果为 0（该通道本步熄灭）时
+    `param_len` 必须为 0。
+- 校验失败 → `0x04 参数非法`，模块配置保持不变（不转发、不落盘）。
+- 校验通过 → 主板落盘 `/modules.bin` + 转发一帧 `CONFIG`，并回 `STATUS_NOTIFY OK`（seq 回显）。
+- `READ_MODULE_CONFIG` 的 payload 只有 `pin:1`；回 `cmd=0x0D` 帧，payload =
+  `[pin][模块 CONFIG payload]`，与写入字节完全一致。
+  读回**不要求**引脚当前仍是模块线（切回灯带后配置仍保留，与 `pin.power` 同一口径）；
+  只在该引脚从未写入过模块配置时回 `0x04 参数非法`。
 - **协议版本要求**：`0x0C/0x0D` 属于 protocol 1.3；旧固件回 `0x02 不支持的命令`，小程序按此降级为"该设备不支持外设模块"。
 
 ## SET_BRIGHTNESS（0x0A）负载
@@ -245,8 +253,9 @@ blob 总长 = `10 + body_len`。
   回滚到上一版（`CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE`）。
 - **`version_major/minor`**：被升级镜像期望的 `firmware_version`（仅回显/日志用，固件不做
   兼容性校验——版本判定在小程序侧，见 ADR-0009 / ADR-0034）。
-- **升级中拒绝其它写命令**：`WRITE_CONFIG` / `APPLY` / `READ_CONFIG` / `RESET_DEFAULT`
-  回 `0x05 状态非法`，避免闪写与配置写交错；`GET_VERSION` / `READ_STATUS` 始终可用。
+- **升级中拒绝其它写命令**：`WRITE_CONFIG` / `APPLY` / `READ_CONFIG` / `RESET_DEFAULT` /
+  `WRITE_MODULE_CONFIG` / `READ_MODULE_CONFIG` 回 `0x05 状态非法`，避免闪写与配置写交错；
+  `GET_VERSION` / `READ_STATUS` 始终可用。
 - **`PROGRESS`** 走 `STATUS_NOTIFY`（`cmd=0x81`）通道，`payload[0]=0x05` 区分于普通
   status/code 布局（3 字节前缀在 OTA 包里不适用）。每累计 256KB 与终态各发一次，
   小程序只用来画进度条，不作为正确性前提。
