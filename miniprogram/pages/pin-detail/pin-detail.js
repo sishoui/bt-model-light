@@ -25,10 +25,21 @@ const {
   validatePresetPayload,
   describeClamped,
   CONFIG_VERSION,
+  PIN_TYPE,
 } = require('../../utils/configCodec')
+const {
+  validateModuleConfig,
+  encodeModuleConfig,
+  decodeModuleConfig,
+  MODULE_CHANNEL_MAX,
+  MODULE_STEP_MAX,
+} = require('../../utils/moduleCodec')
+const moduleStore = require('../../utils/moduleStore')
+const moduleConfigClient = require('../../utils/moduleConfigClient')
+const { isModuleUnsupported } = require('../../utils/moduleConfigClient')
 const presetStore = require('../../utils/presetStore')
 const { getRecentColors, pushRecentColor, rgbToHex, hexToRgb, hsvToRgb, rgbToHsv } = require('../../utils/recentColors')
-const { EFF, EFFECT_PARAMS, LIMITS } = require('../../utils/protocol_gen')
+const { EFF, EFFECT_PARAMS, LIMITS, LED_EFF, LED_EFFECT_PARAMS } = require('../../utils/protocol_gen')
 const autoSync = require('../../utils/autoSync')
 const charts = require('../../utils/chartHelpers')
 
@@ -99,6 +110,85 @@ function defaultStep(index) {
 function defaultGroup(name) {
   // 默认空态：ledStart == ledEnd == 255 哨兵（未选灯珠）。镜像 firmware config.cpp。
   return { gid: uid(), name: name || '灯组 1', ledStart: 0xff, ledEnd: 0xff, steps: [defaultStep(0)] }
+}
+
+// 模块配置的合理默认值：1 通道、1 步骤、3 秒、无模块级效果、通道熄灭。
+function defaultModuleConfig() {
+  return {
+    channelCount: 1,
+    stepCount: 1,
+    steps: [{ duration: 3, fade: 0, loopMode: 1, moduleEffect: null, channels: [{ effect: null, params: {} }] }],
+  }
+}
+
+// 默认模块步骤：1 秒、无淡入、单次、无模块级效果、全部通道熄灭。
+function defaultModuleStep(index) {
+  return {
+    duration: 1,
+    fade: 0,
+    loopMode: 1,
+    moduleEffect: null,
+    channels: Array.from({ length: 1 }, () => ({ effect: null, params: {} })),
+  }
+}
+
+// 默认模块级效果参数（按 LED_EFFECT_PARAMS min/first 值）。
+function defaultModuleEffectParams(name) {
+  const spec = LED_EFFECT_PARAMS[name]
+  const params = {}
+  for (const p of spec.params) {
+    if (p.type === 'u16') params[p.name] = p.min
+    else params[p.name] = p.min
+  }
+  return params
+}
+
+// 默认单通道效果参数。
+function defaultChannelEffectParams(name) {
+  const spec = LED_EFFECT_PARAMS[name]
+  const params = {}
+  for (const p of spec.params) {
+    if (p.type === 'u16') params[p.name] = p.min
+    else params[p.name] = p.min
+  }
+  return params
+}
+
+// 按 LED 效果 schema 展开渲染用参数字段（u8/u16 滑块，带 min/max/value）。
+function moduleParamFields(effectName, params) {
+  const spec = LED_EFFECT_PARAMS[effectName]
+  const src = params || {}
+  return (spec ? spec.params : []).map((p) => ({
+    name: p.name,
+    type: p.type,
+    min: p.min,
+    max: p.max,
+    value: clampInt(src[p.name] === undefined ? p.min : src[p.name], p.min, p.max),
+  }))
+}
+
+// 把模块配置里的 effect 补齐为渲染用 fields（仅 UI 元数据，编码不读）。
+function attachModuleConfigFields(mc) {
+  if (!mc) return mc
+  const out = Object.assign({}, mc)
+  out.steps = (mc.steps || []).map((s) => {
+    const o = Object.assign({}, s)
+    o.channels = (s.channels || []).map((c) =>
+      Object.assign({}, c, { fields: c.effect ? moduleParamFields(c.effect, c.params) : [] })
+    )
+    if (s.moduleEffect) {
+      o.moduleEffect = Object.assign({}, s.moduleEffect, {
+        fields: moduleParamFields(s.moduleEffect.name, s.moduleEffect.params),
+      })
+    }
+    return o
+  })
+  return out
+}
+
+// 引脚条目归一为 PIN_TYPE：缺省/非 MODULE 皆视为灯带。
+function pinTypeOfPinEntry(pinEntry) {
+  return pinEntry && pinEntry.type === PIN_TYPE.MODULE ? PIN_TYPE.MODULE : PIN_TYPE.STRIP
 }
 
 // 新灯组的名字：灯组 N，N 取"下一个没被占用的序号"。
@@ -249,6 +339,15 @@ Page({
     bannerTop: 0, // 模拟提示条挂在胶囊下沿之下（px）
     // 模拟模式标志（onLoad 设置，用于显示提示）。
     simMode: false,
+    // 引脚类型（ADR-0039）：STRIP 灯带 / MODULE 模块线。决定主体渲染哪个编辑器。
+    pinType: PIN_TYPE.STRIP,
+    PIN_TYPE,
+    // 该设备是否不支持外设模块（旧固件 / MODULE_UNSUPPORTED）。为 true 时禁用类型选项。
+    moduleUnsupported: false,
+    // 当前引脚的模块配置（Storage 真相源 bt_module_config_<deviceId>）。type===MODULE 时编辑。
+    moduleConfig: null,
+    // 模块配置写入的同步状态（复用 syncing/synced/failed/local 四态，驱动顶部状态条）。
+    moduleSyncState: 'idle',
     // 灯组（默认 1 个，最多 groupsPerPinMax）：引脚页平铺横条卡，增删在配置弹窗里。
     groups: [], // VM 数组
     activeGroup: 0,
@@ -317,6 +416,31 @@ Page({
     groupsPerPinMax: LIMITS.groupsPerPinMax,
     stepsPerGroupMax: LIMITS.stepsPerGroupMax,
     layersPerStepMax: LIMITS.layersPerStepMax,
+    // 模块编辑器静态选项（type === MODULE 时渲染）。
+    channelCountOptions: [1, 2, 3, 4],
+    stepCountOptions: [1, 2, 3, 4, 5],
+    loopModeOptions: [
+      { value: 0, label: '单次' },
+      { value: 1, label: '循环' },
+      { value: 2, label: '往复' },
+    ],
+    // 模块级效果：无 / CHASE(流水) / NAV(航行灯)。
+    moduleEffectOptions: [
+      { value: null, label: '无' },
+      { value: 'CHASE', label: '流水' },
+      { value: 'NAV', label: '航行灯' },
+    ],
+    // 单通道效果：熄灭 / 6 个 channel-scope LED 效果。
+    channelEffectOptions: [
+      { value: null, label: '熄灭' },
+      { value: 'SOLID', label: '常亮' },
+      { value: 'BLINK', label: '闪烁' },
+      { value: 'FADE', label: '渐变' },
+      { value: 'BREATH', label: '呼吸' },
+      { value: 'STROBE', label: '频闪' },
+      { value: 'CANDLE', label: '烛光' },
+    ],
+    loopModeLabels: ['单次', '循环', '往复'],
   },
 
   onLoad(options) {
@@ -415,10 +539,22 @@ Page({
       ? saved.slice(0, LIMITS.groupsPerPinMax).map((g, i) => groupToVM(g, i))
       : [defaultGroup('灯组 1')]
 
+    // 引脚类型（ADR-0039）：老配置无 type 字段 → 灯带。
+    const pinType = pinEntry ? pinTypeOfPinEntry(pinEntry) : PIN_TYPE.STRIP
+    // 模块线引脚：加载已保存的模块配置；切回灯带时配置保留（不清）。
+    let moduleConfig = null
+    if (pinType === PIN_TYPE.MODULE && this._deviceId) {
+      moduleConfig = attachModuleConfigFields(
+        moduleStore.getModuleConfig(this._deviceId, pin) || defaultModuleConfig()
+      )
+    }
+
     this.setData({
       deviceId: this._deviceId,
       pin,
       ledCount,
+      pinType,
+      moduleConfig,
       img: (pinEntry && pinEntry.img) || '',
       pinName: (pinEntry && pinEntry.name) || `引脚 ${pin + 1}`,
       // 灯带开关：只有显式 power === false 才算关（老配置无该字段 → 开，ADR-0028）；
@@ -937,6 +1073,181 @@ Page({
     // 灯带开关是离散动作：跳过防抖立即下发（ADR-0029）。
     this._markDirty({ immediate: true })
   },
+
+  // ---- 引脚类型切换（灯带 / 模块线，ADR-0039） ----
+
+  // 切换引脚类型：立即落盘 pin.type → autoSync 下发整机配置（模块线 group_count=0
+  // 已由 configCodec 处理）；灯组配置保留，切回灯带时原编辑器恢复且数据不丢。
+  onPinTypeToggle(e) {
+    if (!this._deviceId) return
+    const nextType = Number(e.currentTarget.dataset.value)
+    if (nextType !== PIN_TYPE.STRIP && nextType !== PIN_TYPE.MODULE) return
+    if (nextType === PIN_TYPE.MODULE && this.data.moduleUnsupported) {
+      wx.showToast({ title: '该设备不支持外设模块', icon: 'none' })
+      return
+    }
+    const pin = this.data.pin
+    const base = getDeviceConfig(this._deviceId)
+    const allPins = (base && Array.isArray(base.pins) ? base.pins : [])
+    const existing = allPins.find((p) => p && p.pin === pin)
+    const pinEntry = existing ? Object.assign({}, existing) : { pin }
+    pinEntry.type = nextType
+    const pins = allPins.filter((p) => p && p.pin !== pin)
+    pins.push(pinEntry)
+    pins.sort((a, b) => a.pin - b.pin)
+    const config = { version: CONFIG_VERSION, pins }
+    const verr = validateConfig(config)
+    if (verr) return
+    saveDeviceConfig(this._deviceId, config)
+    autoSync.schedule(this._deviceId, config)
+    this.setData({ pinType: nextType })
+    if (nextType === PIN_TYPE.MODULE && this._deviceId) {
+      this.setData({
+        moduleConfig: attachModuleConfigFields(
+          moduleStore.getModuleConfig(this._deviceId, pin) || defaultModuleConfig()
+        ),
+      })
+    }
+  },
+
+  // 写入某引脚的模块 CONFIG：编码 → moduleConfigClient.writeModuleConfig → 落盘 moduleStore。
+  // MODULE_UNSUPPORTED 时禁用类型选项并给可读提示；未连接时置 local。
+  _writeModuleConfig(pin, configObj) {
+    if (!this._deviceId) {
+      this.setData({ moduleSyncState: 'local' })
+      return
+    }
+    let bytes
+    try {
+      bytes = encodeModuleConfig(configObj)
+    } catch (e) {
+      this.setData({ moduleSyncState: 'failed' })
+      return
+    }
+    this.setData({ moduleSyncState: 'syncing' })
+    moduleConfigClient.writeModuleConfig(pin, bytes).then(() => {
+      moduleStore.saveModuleConfig(this._deviceId, pin, configObj)
+      this.setData({ moduleSyncState: 'synced' })
+    }).catch((err) => {
+      if (isModuleUnsupported(err)) {
+        this.setData({ moduleUnsupported: true, moduleSyncState: 'failed' })
+        wx.showToast({ title: '该设备不支持外设模块', icon: 'none' })
+      } else {
+        this.setData({ moduleSyncState: 'failed' })
+      }
+    })
+  },
+
+  // ---- 模块编辑器：任意有效改动即编码下发（无保存按钮） ----
+
+  onModuleChannelCountChange(e) {
+    const v = Math.max(1, Math.min(MODULE_CHANNEL_MAX, Number(e.detail.value) || 1))
+    const mc = Object.assign({}, this.data.moduleConfig, { channelCount: v })
+    // 通道数变更：钳制每步通道列表（超出截断，不足补熄灭通道）。
+    const steps = mc.steps.map((s) => {
+      const channels = (s.channels || []).slice()
+      while (channels.length < v) channels.push({ effect: null, params: {} })
+      channels.length = v
+      return Object.assign({}, s, { channels })
+    })
+    this._setModuleConfig(Object.assign({}, mc, { steps }))
+  },
+
+  onModuleStepCountChange(e) {
+    const v = Math.max(1, Math.min(MODULE_STEP_MAX, Number(e.detail.value) || 1))
+    const mc = Object.assign({}, this.data.moduleConfig, { stepCount: v })
+    const cc = mc.channelCount
+    const steps = (mc.steps || []).slice()
+    while (steps.length < v) {
+      steps.push({
+        duration: 1,
+        fade: 0,
+        loopMode: 1,
+        moduleEffect: null,
+        channels: Array.from({ length: cc }, () => ({ effect: null, params: {} })),
+      })
+    }
+    steps.length = v
+    this._setModuleConfig(Object.assign({}, mc, { steps }))
+  },
+
+  onModuleStepField(e) {
+    const si = Number(e.currentTarget.dataset.si)
+    const field = e.currentTarget.dataset.field
+    const v = e.detail.value !== undefined ? e.detail.value : e.detail.checked
+    const mc = Object.assign({}, this.data.moduleConfig)
+    const steps = mc.steps.map((s, i) => (i === si ? Object.assign({}, s, { [field]: v }) : s))
+    this._setModuleConfig(Object.assign({}, mc, { steps }))
+  },
+
+  onModuleStepModuleEffect(e) {
+    const si = Number(e.currentTarget.dataset.si)
+    const value = e.currentTarget.dataset.value // null | 'CHASE' | 'NAV'
+    const mc = Object.assign({}, this.data.moduleConfig)
+    const steps = mc.steps.map((s, i) => {
+      if (i !== si) return s
+      const me = value === null ? null : { name: value, params: defaultModuleEffectParams(value) }
+      return Object.assign({}, s, { moduleEffect: me })
+    })
+    this._setModuleConfig(Object.assign({}, mc, { steps }))
+  },
+
+  onModuleChannelEffect(e) {
+    const si = Number(e.currentTarget.dataset.si)
+    const ci = Number(e.currentTarget.dataset.ci)
+    const value = e.currentTarget.dataset.value // null | effect name
+    const mc = Object.assign({}, this.data.moduleConfig)
+    const steps = mc.steps.map((s, i) => {
+      if (i !== si) return s
+      const channels = s.channels.map((c, j) => (j === ci ? Object.assign({}, c, { effect: value, params: value === null ? {} : defaultChannelEffectParams(value) }) : c))
+      return Object.assign({}, s, { channels })
+    })
+    this._setModuleConfig(Object.assign({}, mc, { steps }))
+  },
+
+  onModuleChannelParam(e) {
+    const si = Number(e.currentTarget.dataset.si)
+    const ci = Number(e.currentTarget.dataset.ci)
+    const name = e.currentTarget.dataset.name
+    const v = Number(e.detail.value)
+    const mc = Object.assign({}, this.data.moduleConfig)
+    const steps = mc.steps.map((s, i) => {
+      if (i !== si) return s
+      const channels = s.channels.map((c, j) => {
+        if (j !== ci || !c.effect) return c
+        return Object.assign({}, c, { params: Object.assign({}, c.params, { [name]: v }) })
+      })
+      return Object.assign({}, s, { channels })
+    })
+    this._setModuleConfig(Object.assign({}, mc, { steps }))
+  },
+
+  onModuleModuleEffectParam(e) {
+    const si = Number(e.currentTarget.dataset.si)
+    const name = e.currentTarget.dataset.name
+    const v = Number(e.detail.value)
+    const mc = Object.assign({}, this.data.moduleConfig)
+    const steps = mc.steps.map((s, i) => {
+      if (i !== si || !s.moduleEffect) return s
+      return Object.assign({}, s, {
+        moduleEffect: Object.assign({}, s.moduleEffect, {
+          params: Object.assign({}, s.moduleEffect.params, { [name]: v }),
+        }),
+      })
+    })
+    this._setModuleConfig(Object.assign({}, mc, { steps }))
+  },
+
+  // 统一入口：校验 → 编码 → 下发 → 落盘 moduleStore；驱动 moduleSyncState。
+  _setModuleConfig(next) {
+    if (!this._deviceId) return
+    const verr = validateModuleConfig(next)
+    if (verr) return // 编辑中间态的瞬时非法不下发，避免刷屏
+    const pin = this.data.pin
+    this._writeModuleConfig(pin, next)
+    this.setData({ moduleConfig: attachModuleConfigFields(next) })
+  },
+
 
   // ---- 灯组（默认 1 个，增删都在配置弹窗里；卡片上显示灯珠区间） ----------------
 

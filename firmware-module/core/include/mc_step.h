@@ -39,11 +39,22 @@ typedef struct {
 typedef struct {
     mc_u16 duration_s;
     mc_u8  fade;                        /* crossfade, 10 ms units */
+    mc_u8  loop_mode;                   /* 0 once / 1 loop / 2 pingpong */
     mc_u8  module_effect_id;            /* 0 = no module effect */
     mc_u8  module_param_len;
     mc_u8  module_params[LED_EFFECT_PARAM_MAX];
     mc_effect_t channels[MODULE_CHANNEL_MAX];
 } mc_step_t;
+
+/* Step-end behaviour, same values as the host's CONFIG_LOOP_* (section 4.1).
+ * The module never advances the step index itself -- the host owns that -- so
+ * this field exists for the host's timeline, not for the module's renderer. It
+ * is still validated on the way in: a step table the host and the module
+ * disagree about is not worth playing, and a bad value is a structural error.
+ */
+#define MC_LOOP_ONCE     0
+#define MC_LOOP_LOOP     1
+#define MC_LOOP_PINGPONG 2
 
 typedef struct {
     mc_u8 channel_count;

@@ -119,8 +119,8 @@ mc_result_t mc_step_decode(const mc_u8 *in, mc_u16 n, mc_u8 channel_count,
     if (channel_count == 0 || channel_count > (mc_u8)MODULE_CHANNEL_MAX) {
         return MC_ERR_PARAM;
     }
-    /* duration_s:2 fade:1 module_effect_id:1 module_param_len:1 */
-    if (n < 5) {
+    /* duration_s:2 fade:1 loop_mode:1 module_effect_id:1 module_param_len:1 */
+    if (n < 6) {
         return MC_ERR_INCOMPLETE;
     }
 
@@ -130,10 +130,14 @@ mc_result_t mc_step_decode(const mc_u8 *in, mc_u16 n, mc_u8 channel_count,
         return MC_ERR_PARAM;
     }
     out->fade = in[2];
-    out->module_effect_id = in[3];
-    module_param_len = in[4];
+    out->loop_mode = in[3];
+    if (out->loop_mode > (mc_u8)MC_LOOP_PINGPONG) {
+        return MC_ERR_PARAM;
+    }
+    out->module_effect_id = in[4];
+    module_param_len = in[5];
 
-    pos = 5;
+    pos = 6;
     if ((mc_u16)pos + (mc_u16)module_param_len > n) {
         return MC_ERR_INCOMPLETE;
     }
@@ -181,9 +185,10 @@ mc_u16 mc_step_encode(const mc_step_t *s, mc_u8 channel_count, mc_u8 *out)
 
     wr_u16le(out, s->duration_s);
     out[2] = s->fade;
-    out[3] = s->module_effect_id;
-    out[4] = s->module_param_len;
-    pos = 5;
+    out[3] = s->loop_mode;
+    out[4] = s->module_effect_id;
+    out[5] = s->module_param_len;
+    pos = 6;
     for (i = 0; i < s->module_param_len; i++) {
         out[pos] = s->module_params[i];
         pos++;

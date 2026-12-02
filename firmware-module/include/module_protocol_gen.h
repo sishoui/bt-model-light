@@ -23,7 +23,12 @@
 #define MODULE_FRAME_STATE  0x03
 
 /* ---- config payload (module-frame-spec.md section 4) ---- */
-#define MODULE_CONFIG_VERSION 1
+/* v2: the step structure carries loop_mode after fade, so the host
+   timeline can mirror the strip's step routing (issue #46). */
+#define MODULE_CONFIG_VERSION 2
+#define MODULE_LOOP_ONCE 0
+#define MODULE_LOOP_LOOP 1
+#define MODULE_LOOP_PINGPONG 2
 #define MODULE_TYPE_LED 0x01
 #define MODULE_CHANNEL_MAX 4
 #define MODULE_STEP_MAX 5

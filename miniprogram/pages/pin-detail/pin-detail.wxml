@@ -71,19 +71,36 @@
         />
       </view>
       <text class="pin-stage__pin-no">引脚 {{pin + 1}}</text>
+      <!-- 引脚类型切换（灯带 / 模块线，ADR-0039）：切换立即落盘 + 下发，灯组配置保留 -->
+      <view class="pin-type-toggle">
+        <text class="pin-type-toggle__label">类型</text>
+        <view class="pin-type-toggle__options">
+          <view
+            class="pin-type-toggle__opt {{pinType === PIN_TYPE.STRIP ? 'pin-type-toggle__opt--on' : ''}}"
+            data-value="{{PIN_TYPE.STRIP}}"
+            bindtap="onPinTypeToggle"
+          >灯带</view>
+          <view
+            class="pin-type-toggle__opt {{pinType === PIN_TYPE.MODULE ? 'pin-type-toggle__opt--on' : ''}}"
+            data-value="{{PIN_TYPE.MODULE}}"
+            bindtap="onPinTypeToggle"
+          >模块线</view>
+        </view>
+        <view wx:if="{{moduleUnsupported}}" class="pin-type-toggle__hint">该设备不支持外设模块</view>
+      </view>
     </view>
   </view>
 
   <!-- 灯组：所有灯组排在同一行、等分撑满屏宽（1 个占满整行，5 个各占 1/5）。
        卡里是序号 + 名称 + 灯珠区间，当前组高亮。点卡片直接切组；
        「配置」开灯组配置弹窗（增删组、改名称/灯珠范围）。 -->
-  <view wx:if="{{groups.length}}" class="group-head">
+  <view wx:if="{{pinType === PIN_TYPE.STRIP && groups.length}}" class="group-head">
     <text class="group-head__title">灯组</text>
     <text class="group-head__count">{{groups.length}}/{{groupsPerPinMax}}</text>
     <view class="group-head__preset bt-pressable" bindtap="onOpenGroupPresetMenu">预设</view>
     <view class="group-head__config bt-pressable" bindtap="onOpenGroupConfig">配置</view>
   </view>
-  <view wx:if="{{groups.length}}" class="group-row">
+  <view wx:if="{{pinType === PIN_TYPE.STRIP && groups.length}}" class="group-row">
     <view
       wx:for="{{groups}}"
       wx:key="gid"
@@ -102,7 +119,7 @@
 
   <!-- 灯珠范围拖选：长按 1s 激活刷选；被其他灯组占用的格灰显不可选；
        拖选时全屏半透明覆盖层 fixed 屏幕下方（微信语音取消样式），拖入松手回滚。 -->
-  <block wx:if="{{groups.length}}">
+  <block wx:if="{{pinType === PIN_TYPE.STRIP && groups.length}}">
   <!-- 阶段标题行：标题 + 总时长 + 添加（＋ 在右侧，满 stepsPerGroupMax 禁用） -->
   <view class="stage-head">
     <text class="stage-head__title">阶段</text>
@@ -404,6 +421,141 @@
     </view>
   </view>
 
+  </block>
+
+  <!-- 模块编辑器：模块线引脚下编辑通道数、步骤、模块级效果与各通道效果 -->
+  <block wx:if="{{pinType === PIN_TYPE.MODULE}}">
+    <view class="module-editor">
+      <view class="module-editor__section">
+        <text class="module-editor__section-title">通道数</text>
+        <picker
+          class="module-editor__picker"
+          range="{{channelCountOptions}}"
+          value="{{moduleConfig.channelCount}}"
+          bindchange="onModuleChannelCountChange"
+        ></picker>
+      </view>
+      <view class="module-editor__section">
+        <text class="module-editor__section-title">步数</text>
+        <picker
+          class="module-editor__picker"
+          range="{{stepCountOptions}}"
+          value="{{moduleConfig.stepCount}}"
+          bindchange="onModuleStepCountChange"
+        ></picker>
+      </view>
+
+      <block wx:for="{{moduleConfig.steps}}" wx:key="*" wx:for-item="step" wx:for-index="si">
+        <view class="module-editor__step">
+          <view class="module-editor__step-head">
+            <text class="module-editor__step-no">步骤 {{si + 1}}</text>
+            <view class="module-editor__row module-editor__row--compact">
+              <text class="module-editor__label">时长</text>
+              <slider
+                class="module-editor__slider"
+                min="1" max="60" step="1"
+                value="{{step.duration}}"
+                data-si="{{si}}" data-field="duration"
+                bindchange="onModuleStepField"
+              ></slider>
+              <text class="module-editor__val">{{step.duration}}s</text>
+              <text class="module-editor__label">淡入</text>
+              <slider
+                class="module-editor__slider"
+                min="0" max="255" step="1"
+                value="{{step.fade}}"
+                data-si="{{si}}" data-field="fade"
+                bindchange="onModuleStepField"
+              ></slider>
+              <text class="module-editor__val">{{step.fade}} (10ms)</text>
+              <text class="module-editor__label">循环</text>
+              <picker
+                class="module-editor__picker module-editor__picker--narrow"
+                range="{{loopModeLabels}}"
+                value="{{step.loopMode}}"
+                data-si="{{si}}" data-field="loopMode"
+                bindchange="onModuleStepField"
+              ></picker>
+            </view>
+          </view>
+
+          <!-- 模块级效果：选中后接管整块模块，单通道置灰提示 -->
+          <view class="module-editor__row">
+            <text class="module-editor__label">模块级效果</text>
+            <view class="module-effect-pills">
+              <view
+                wx:for="{{moduleEffectOptions}}"
+                wx:key="*this"
+                wx:for-item="opt"
+                class="module-effect-pill {{step.moduleEffect && step.moduleEffect.name === opt.value ? 'module-effect-pill--on' : ''}} {{step.moduleEffect ? 'module-effect-pill--dim' : ''}}"
+                data-value="{{opt.value}}"
+                data-si="{{si}}"
+                bindtap="onModuleStepModuleEffect"
+              >{{opt.label}}</view>
+            </view>
+            <view wx:if="{{step.moduleEffect}}" class="module-editor__taken-hint">已接管整块模块，单通道效果本步被忽略</view>
+          </view>
+
+          <block wx:if="{{step.moduleEffect}}">
+            <view class="module-editor__section module-editor__section--params">
+              <text class="module-editor__section-title">模块级参数</text>
+              <block wx:for="{{step.moduleEffect.fields}}" wx:key="name" wx:for-item="fld">
+                <view class="module-editor__param-row">
+                  <text class="module-editor__param-label">{{fld.label || fld.name}}</text>
+                  <slider
+                    class="module-editor__slider"
+                    min="{{fld.min}}" max="{{fld.max}}" step="1"
+                    value="{{fld.value}}"
+                    data-si="{{si}}" data-name="{{fld.name}}"
+                    bindchange="onModuleModuleEffectParam"
+                  ></slider>
+                  <text class="module-editor__param-val">{{fld.value}}</text>
+                </view>
+              </block>
+            </view>
+          </block>
+
+          <!-- 各通道效果：模块级效果选中时置灰提示“被模块级效果接管” -->
+          <view class="module-editor__section module-editor__section--channels">
+            <text class="module-editor__section-title">通道效果</text>
+            <block wx:for="{{step.channels}}" wx:key="*" wx:for-item="ch" wx:for-index="ci">
+              <view class="module-editor__channel {{step.moduleEffect ? 'module-editor__channel--taken' : ''}}">
+                <view class="module-editor__channel-head">
+                  <text class="module-editor__channel-no">通道 {{ci + 1}}</text>
+                  <view class="channel-effect-pills">
+                    <view
+                      wx:for="{{channelEffectOptions}}"
+                      wx:key="*this"
+                      wx:for-item="opt"
+                      class="channel-effect-pill {{ch.effect === opt.value ? 'channel-effect-pill--on' : ''}} {{step.moduleEffect ? 'channel-effect-pill--dim' : ''}}"
+                      data-value="{{opt.value}}"
+                      data-si="{{si}}" data-ci="{{ci}}"
+                      bindtap="onModuleChannelEffect"
+                    >{{opt.label}}</view>
+                  </view>
+                  <view wx:if="{{step.moduleEffect}}" class="module-editor__taken-hint module-editor__taken-hint--inline">被模块级效果接管</view>
+                </view>
+                <block wx:if="{{!step.moduleEffect && ch.fields && ch.fields.length}}">
+                  <block wx:for="{{ch.fields}}" wx:key="name" wx:for-item="fld">
+                    <view class="module-editor__param-row">
+                      <text class="module-editor__param-label">{{fld.label || fld.name}}</text>
+                      <slider
+                        class="module-editor__slider"
+                        min="{{fld.min}}" max="{{fld.max}}" step="1"
+                        value="{{fld.value}}"
+                        data-si="{{si}}" data-ci="{{ci}}" data-name="{{fld.name}}"
+                        bindchange="onModuleChannelParam"
+                      ></slider>
+                      <text class="module-editor__param-val">{{fld.value}}</text>
+                    </view>
+                  </block>
+                </block>
+              </view>
+            </block>
+          </view>
+        </view>
+      </block>
+    </view>
   </block>
 
   <!-- 灯效磁贴面板：8 种灯效按方框磁贴铺开（图标 + 名称），当前灯效高亮。
