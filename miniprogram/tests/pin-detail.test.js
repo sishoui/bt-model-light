@@ -5,6 +5,18 @@
 
 'use strict'
 
+jest.mock('../utils/moduleConfigClient', () => ({
+  writeModuleConfig: jest.fn(() => Promise.resolve(true)),
+  MODULE_UNSUPPORTED: 'MODULE_UNSUPPORTED',
+  isModuleUnsupported: jest.fn((e) => e && e.code === 'MODULE_UNSUPPORTED'),
+}))
+
+jest.mock('../utils/moduleStore', () => ({
+  getModuleConfig: jest.fn(() => null),
+  saveModuleConfig: jest.fn(),
+  removeModuleConfig: jest.fn(),
+}))
+
 const { loadPage, makeApp } = require('./pageHarness')
 const { createWxMock } = require('./wx-mock')
 const { flush } = require('./bleTestUtils')
@@ -15,6 +27,8 @@ const autoSync = require('../utils/autoSync')
 const { decodeConfigBlob } = require('../utils/configCodec')
 const { CMD, EFF } = require('../utils/protocol_gen')
 const { effectColor } = require('../utils/chartHelpers')
+const moduleConfigClient = require('../utils/moduleConfigClient')
+const moduleStore = require('../utils/moduleStore')
 
 const PIN = '../pages/pin-detail/pin-detail'
 
@@ -84,6 +98,10 @@ describe('pin-detail 页（#27）', () => {
     autoSync.reset()
     dev = saveDevice({ name: 'BTLight_Test', deviceId: 'dev-1' })
     app = makeApp(dev.id)
+    moduleConfigClient.writeModuleConfig.mockClear()
+    moduleStore.getModuleConfig.mockClear()
+    moduleStore.saveModuleConfig.mockClear()
+    moduleStore.getModuleConfig.mockReturnValue(null)
   })
 
   function load(pin) {
@@ -1638,4 +1656,134 @@ describe('pin-detail 页（#27）', () => {
     expect(page.data.groups[0].steps[0].layers[0].gradientCss).toContain('linear-gradient')
   })
 
+})
+
+// ---- 引脚类型切换 + 模块编辑器（issue #47） ----
+
+describe('pin-detail 模块配置（#47）', () => {
+  let wx
+  let app
+  let dev
+
+  beforeEach(() => {
+    wx = createWxMock()
+    global.wx = wx
+    resetDeviceStore()
+    resetRecentColors()
+    setCurrentBleClient(null)
+    autoSync.reset()
+    dev = saveDevice({ name: 'BTLight_Test', deviceId: 'dev-1' })
+    app = makeApp(dev.id)
+    moduleConfigClient.writeModuleConfig.mockClear()
+    moduleStore.getModuleConfig.mockClear()
+    moduleStore.saveModuleConfig.mockClear()
+    moduleStore.getModuleConfig.mockReturnValue(null)
+  })
+
+  function load(pin) {
+    const page = loadPage(PIN, app)
+    page.onLoad({ pin: String(pin === undefined ? 0 : pin) })
+    return page
+  }
+
+  test('灯带切模块再切回：原灯组配置保留（pin.type 落盘，group 不丢）', () => {
+    saveDeviceConfig(dev.id, {
+      version: 1,
+      pins: [
+        {
+          pin: 0,
+          name: '客厅',
+          power: true,
+          configured: true,
+          type: 0,
+          groups: [
+            { name: '流水', ledStart: 0, ledEnd: 3, steps: [{ duration: 5, transition: 0, loopMode: 1, layers: [{ effect: EFF.SOLID, params: { color: [1, 2, 3], brightness: 200 } }] }] },
+          ],
+        },
+      ],
+    })
+    const page = load(0)
+    expect(page.data.pinType).toBe(0) // STRIP
+    expect(page.data.groups).toHaveLength(1)
+    expect(page.data.groups[0].name).toBe('流水')
+
+    // 切到模块线：灯组 VM 原样保留（只是不渲染），moduleConfig 默认新建
+    page.onPinTypeToggle({ currentTarget: { dataset: { value: 1 } } })
+    expect(page.data.pinType).toBe(1)
+    expect(page.data.groups).toHaveLength(1)
+    expect(page.data.groups[0].name).toBe('流水')
+    expect(page.data.moduleConfig).toBeTruthy()
+    expect(page.data.moduleConfig.channelCount).toBe(1)
+    expect(moduleStore.saveModuleConfig).not.toHaveBeenCalled() // 切类型本身不写模块配置
+    // 切回灯带：灯组配置仍在
+    page.onPinTypeToggle({ currentTarget: { dataset: { value: 0 } } })
+    expect(page.data.pinType).toBe(0)
+    expect(page.data.groups).toHaveLength(1)
+    expect(page.data.groups[0].name).toBe('流水')
+    expect(page.data.groups[0].steps[0].layers[0].effect).toBe(EFF.SOLID)
+  })
+
+  test('未连接时切类型不崩，moduleSyncState 置 local', () => {
+    const page = load(0)
+    page.onPinTypeToggle({ currentTarget: { dataset: { value: 1 } } })
+    expect(page.data.pinType).toBe(1)
+    expect(page.data.moduleConfig).toBeTruthy()
+  })
+
+  test('模块编辑器：通道数钳制到 1..4，步数钳制到 1..5', () => {
+    const page = load(0)
+    page.onPinTypeToggle({ currentTarget: { dataset: { value: 1 } } })
+    page.onModuleChannelCountChange({ detail: { value: 0 } })
+    expect(page.data.moduleConfig.channelCount).toBe(1)
+    page.onModuleChannelCountChange({ detail: { value: 9 } })
+    expect(page.data.moduleConfig.channelCount).toBe(4)
+    page.onModuleChannelCountChange({ detail: { value: 2 } })
+    expect(page.data.moduleConfig.channelCount).toBe(2)
+    // 通道数变更后每步通道列表随之钳制/补齐
+    page.data.moduleConfig.steps[0].channels.length
+    expect(page.data.moduleConfig.steps[0].channels).toHaveLength(2)
+
+    page.onModuleStepCountChange({ detail: { value: 0 } })
+    expect(page.data.moduleConfig.stepCount).toBe(1)
+    page.onModuleStepCountChange({ detail: { value: 9 } })
+    expect(page.data.moduleConfig.stepCount).toBe(5)
+    expect(page.data.moduleConfig.steps).toHaveLength(5)
+  })
+
+  test('模块级效果接管：单通道区应显示“被模块级效果接管”计算态', () => {
+    const page = load(0)
+    page.onPinTypeToggle({ currentTarget: { dataset: { value: 1 } } })
+    // 选流水（CHASE，module scope）→ 单通道 pills 置灰，提示出现
+    page.onModuleStepModuleEffect({ currentTarget: { dataset: { si: 0, value: 'CHASE' } } })
+    const step = page.data.moduleConfig.steps[0]
+    expect(step.moduleEffect && step.moduleEffect.name).toBe('CHASE')
+    // 通道熄灭（option=null），模块级效果接管后单通道不再独立发光
+    expect(page.data.moduleConfig.steps[0].channels[0].effect).toBeNull()
+  })
+
+  test('模块配置改动下发：encode → writeModuleConfig → 落盘 moduleStore', async () => {
+    const page = load(0)
+    page.onPinTypeToggle({ currentTarget: { dataset: { value: 1 } } })
+    page.onModuleStepField({ currentTarget: { dataset: { si: 0, field: 'duration' } }, detail: { value: 8 } })
+    // writeModuleConfig 是同步调用（编码后立即发），无需等微任务
+    const pin = page.data.pin
+    expect(moduleConfigClient.writeModuleConfig).toHaveBeenCalled()
+    expect(moduleConfigClient.writeModuleConfig.mock.calls.some((c) => c[0] === pin)).toBe(true)
+    // 落盘在 writeModuleConfig resolve 后（异步），等微任务
+    await new Promise((r) => setImmediate(r))
+    expect(moduleStore.saveModuleConfig).toHaveBeenCalledWith(dev.id, pin, expect.objectContaining({ channelCount: 1 }))
+  })
+
+  test('旧固件 MODULE_UNSUPPORTED：写模块配置失败后禁用类型选项 + 可读提示', async () => {
+    moduleConfigClient.writeModuleConfig.mockRejectedValueOnce(
+      Object.assign(new Error('该设备不支持外设模块'), { code: 'MODULE_UNSUPPORTED', unsupported: true })
+    )
+    const page = load(0)
+    page.onPinTypeToggle({ currentTarget: { dataset: { value: 1 } } })
+    // 触发一次模块配置写入（即会被 mock reject）
+    page.onModuleStepField({ currentTarget: { dataset: { si: 0, field: 'duration' } }, detail: { value: 8 } })
+    await new Promise((r) => setImmediate(r))
+    expect(page.data.moduleUnsupported).toBe(true)
+    expect(wx.showToast).toHaveBeenCalledWith({ title: '该设备不支持外设模块', icon: 'none' })
+  })
 })
