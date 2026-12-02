@@ -67,7 +67,7 @@ version:1  module_type:1  channel_count:1  step_count:1  step × step_count
 
 | 字段 | 值 | 说明 |
 |---|---|---|
-| `version` | 1 | 本规范版本，不匹配 → 模块丢弃整帧 |
+| `version` | **2** | 本规范版本，不匹配 → 模块丢弃整帧。v2 相对 v1：step 结构在 `fade` 后增加 1 字节 `loop_mode`（与灯带编排同构，见 §4.1）；v1 帧按 v2 解析会整份错位，因此**不做兼容读取** |
 | `module_type` | `0x01` | LED 调光模块。预留 `0x02`=舵机、`0x03`=开关量输出 |
 | `channel_count` | 1..N | 实际参与编排的通道数，≤ 硬件 PWM 路数 |
 | `step_count` | 1..5 | 与主板一致（`STEPS_PER_GROUP_MAX`） |
@@ -79,7 +79,7 @@ version:1  module_type:1  channel_count:1  step_count:1  step × step_count
 CONFIG 里的 step 与 STEP 帧的 step **完全同构**，模块用同一段解析代码：
 
 ```
-duration_s:2(LE)  fade:1  module_effect_id:1  module_param_len:1  module_params:[module_param_len]
+duration_s:2(LE)  fade:1  loop_mode:1  module_effect_id:1  module_param_len:1  module_params:[module_param_len]
 channel × channel_count {
     effect_id:1  param_len:1  params:[param_len]
 }
@@ -89,13 +89,14 @@ channel × channel_count {
 |---|---|
 | `duration_s` | 该步时长（秒），1..60，与主板 `STEP_DURATION_MIN/MAX` 一致 |
 | `fade` | 换步交叉淡入时长，单位 **10 ms**（0=硬切，255=2.55 s）。模块从当前输出线性过渡到新参数 |
+| `loop_mode` | 该步结束后的走向，取值与主板 `config_step_t.loop_mode` 一致：`0`=单次（走到末步停住）/`1`=循环（回到第 0 步）/`2`=往复（到端点反向）。**模块自己不推进步号**（§10：换步归主板），该字段是给主板的时间轴读的，让模块编排与灯带编排同构 |
 | `module_effect_id` | 模块级效果 ID，`0` = 无。非 0 时**接管整块模块**，`channel` 块仍随帧携带但被忽略 |
 | `module_param_len` | 模块级效果参数长度；`module_effect_id=0` 时必须为 0 |
 | `effect_id` | 单通道效果 ID，`0` = 该通道本步熄灭 |
 | `param_len` | 必须等于该 `effect_id` 在 §7 表中的参数长度，否则整帧丢弃 |
 
-**最坏帧长**：`4 + 5 × [(2+1+1+1+5) + 4×(1+1+5)] = 4 + 5 × 38 = 194 B` ≤ 255 ✅
-（按 4 通道、5 步、单效果参数最长 5 B 计；CONFIG 帧连 `len` 共 199 B）
+**最坏帧长**：`4 + 5 × [(2+1+1+1+1+5) + 4×(1+1+5)] = 4 + 5 × 39 = 199 B` ≤ 255 ✅
+（按 4 通道、5 步、单效果参数最长 5 B 计；CONFIG 帧连 `len` 共 204 B）
 
 ## 5. STEP（0x02）负载
 
