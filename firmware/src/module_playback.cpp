@@ -32,6 +32,7 @@ static bool is_module_pin(uint8_t pin) {
 }
 
 // 把某一步编码成 STEP 负载并发出去。`step` 已确认在 cfg 内。
+// 只在帧任务里调用（见头文件对 seek/request 的说明）。
 static void send_step(uint8_t pin, const mc_config_t *cfg, uint8_t step) {
     mc_u8 payload[STEP_PAYLOAD_MAX];
     mc_u16 n = mc_step_encode(&cfg->steps[step], cfg->channel_count,
@@ -60,6 +61,17 @@ static bool refresh_config(uint8_t pin) {
     return true;
 }
 
+// 帧任务里兑现 seek：对齐时间轴并发一帧 STEP。
+static void apply_seek(uint8_t pin, uint8_t step) {
+    module_pin_state_t *s = &sState[pin];
+    (void)refresh_config(pin);
+
+    if (!s->have_cfg) return;
+    if (step >= s->cfg.step_count) step = 0;
+    moduleTimelineSeek(&s->tl, step);
+    send_step(pin, &s->cfg, step);
+}
+
 void modulePlaybackInit(void) {
     memset(sState, 0, sizeof(sState));
     sResendState = false;
@@ -86,15 +98,15 @@ void modulePlaybackForwardState(uint8_t power, uint8_t brightness) {
     moduleLinkSendState(power, brightness);
 }
 
-void modulePlaybackSeekPin(uint8_t pin, uint8_t step) {
-    if (pin >= MODULE_LINK_PIN_COUNT || !is_module_pin(pin)) return;
-    (void)refresh_config(pin);
-
-    module_pin_state_t *s = &sState[pin];
-    if (!s->have_cfg) return;
-    if (step >= s->cfg.step_count) step = 0;
-    moduleTimelineSeek(&s->tl, step);
-    send_step(pin, &s->cfg, step);
+void modulePlaybackRequestSeek(uint8_t pin, uint8_t step) {
+    if (pin >= MODULE_LINK_PIN_COUNT) return;
+    // 只登记，不动队列：本函数来自 BLE 回调（BTC 任务），而链路队列归
+    // frame task 独占（ADR-0039 §8）。
+    //
+    // 写入顺序：先写步号再置标志，帧任务看到标志时步号一定已经是新值。
+    // seek_step 是单字节写，在 RISC-V 上原子，不需要额外同步。
+    sState[pin].seek_step = step;
+    sState[pin].seek_pending = true;
 }
 
 void modulePlaybackPinAppeared(uint8_t pin) {
@@ -104,21 +116,37 @@ void modulePlaybackPinAppeared(uint8_t pin) {
     // STEP 才开播（§13.3）。
     moduleTimelineReset(&sState[pin].tl);
     sState[pin].have_cfg = false;
+    sState[pin].seek_pending = false;
 }
 
 void modulePlaybackPinRemoved(uint8_t pin) {
     if (pin >= MODULE_LINK_PIN_COUNT) return;
     moduleTimelineReset(&sState[pin].tl);
     sState[pin].have_cfg = false;
+    // 丢弃在途的 seek：引脚已经不是模块线了，补发只会在出队时被门控丢掉。
+    sState[pin].seek_pending = false;
 }
 
 void modulePlaybackTick(uint32_t dt_ms) {
     service_state_resend();
 
     for (uint8_t pin = 0; pin < MODULE_LINK_PIN_COUNT; pin++) {
-        if (!is_module_pin(pin)) continue;
+        if (!is_module_pin(pin)) {
+            // 引脚在请求之后、兑现之前被改回灯带：请求作废（不留下"回来时
+            // 突然跳一步"的余味）。
+            sState[pin].seek_pending = false;
+            continue;
+        }
 
         module_pin_state_t *s = &sState[pin];
+
+        // BLE 回调登记的 seek 优先于换步：那是一次显式的"跳到这一步"。
+        if (s->seek_pending) {
+            s->seek_pending = false;
+            apply_seek(pin, s->seek_step);
+            continue;
+        }
+
         if (refresh_config(pin)) {
             // 配置刚落地：模块收到 CONFIG 后不会自己开播，必须补一帧 STEP。
             // 这一步只在配置变化时发生，不是周期行为。

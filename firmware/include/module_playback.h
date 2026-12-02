@@ -32,6 +32,9 @@ typedef struct {
     mc_config_t       cfg;       // 有效的步骤表（gen 有效时）
     uint8_t           gen;       // cfg 对应的配置世代
     bool              have_cfg;
+    // BLE 回调登记的"请把这一脚对齐到这一步"，由帧任务兑现。
+    bool              seek_pending;
+    uint8_t           seek_step;
 } module_pin_state_t;
 
 // 初始化（清零每引脚状态）。
@@ -50,9 +53,14 @@ void modulePlaybackForwardState(uint8_t power, uint8_t brightness);
 // 标志，由 modulePlaybackTick 在帧任务里兑现。
 void modulePlaybackRequestStateResend(void);
 
-// 把某引脚的时间轴对齐到指定步，并立即补发一帧 STEP。
-// APPLY / TRIGGER_STEP / 引脚重新变成模块线 / BLE 重连补发都走这里。
-void modulePlaybackSeekPin(uint8_t pin, uint8_t step);
+// 把某引脚的时间轴对齐到指定步，并在下一轮补发一帧 STEP。
+// APPLY / TRIGGER_STEP / 引脚重新变成模块线 / 重连补发都走这里。
+//
+// **只登记请求，不直接入队**：链路队列只允许 frame task 一个上下文操作
+// （ADR-0039 §8），而 APPLY/TRIGGER_STEP 来自 BLE 回调（BTC 任务）。在这里
+// 直接 moduleLinkSend 会与 frame task 的 pump 交错，出现"两个上下文同时动
+// 队列头"的竞态。请求由 modulePlaybackTick 在帧任务里兑现。
+void modulePlaybackRequestSeek(uint8_t pin, uint8_t step);
 
 // 引脚类型变化：由 main 的 syncPinOwnership 在掩码变化时调用。
 // 新成为模块线的引脚会 seek 到 0 步并补发配置（配置由 module_config 的

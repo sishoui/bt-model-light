@@ -285,7 +285,7 @@ void test_pin_removed_stops_advancing(void) {
 
 // ---- seek ----------------------------------------------------------------
 
-void test_seek_pin_sends_the_requested_step(void) {
+void test_seek_request_is_honoured_on_the_next_tick(void) {
     uint8_t payload[MC_CONFIG_PAYLOAD_MAX];
     uint8_t len = build_payload(payload, 3, 5, MC_LOOP_LOOP);
 
@@ -293,7 +293,10 @@ void test_seek_pin_sends_the_requested_step(void) {
     write_config(0, payload, len);
     clear_stream();
 
-    modulePlaybackSeekPin(0, 2);
+    // The BLE callback only registers the request; the frame task performs it.
+    modulePlaybackRequestSeek(0, 2);
+    TEST_ASSERT_EQUAL_UINT8(0, moduleLinkTestByteCount(0));   // nothing yet
+    modulePlaybackTick(10);
     moduleLinkPump();
 
     uint8_t bytes[64];
@@ -316,8 +319,29 @@ void test_seek_clamps_out_of_range_step(void) {
     reset_world((uint8_t)(1u << 0));
     write_config(0, payload, len);
 
-    modulePlaybackSeekPin(0, 9);
+    modulePlaybackRequestSeek(0, 9);
+    modulePlaybackTick(10);
     TEST_ASSERT_EQUAL_UINT8(0, modulePlaybackStep(0));
+}
+
+void test_seek_is_dropped_when_the_pin_becomes_a_strip(void) {
+    uint8_t payload[MC_CONFIG_PAYLOAD_MAX];
+    uint8_t len = build_payload(payload, 3, 5, MC_LOOP_LOOP);
+
+    reset_world((uint8_t)(1u << 0));
+    write_config(0, payload, len);
+    modulePlaybackTick(10);          // settle: config loaded, step 0 sent
+    moduleLinkPump();
+    clear_stream();
+
+    // A seek arrives, then the pin is switched back to a strip before the
+    // frame task can honour it. The stale request must not fire later.
+    modulePlaybackRequestSeek(0, 2);
+    moduleLinkSetPinMask(0x00);
+    modulePlaybackTick(10);
+    modulePlaybackTick(10);
+    moduleLinkPump();
+    TEST_ASSERT_EQUAL_UINT16(0, moduleLinkTestByteCount(0));
 }
 
 // ---- runner --------------------------------------------------------------
@@ -332,8 +356,9 @@ int main(int, char **) {
     RUN_TEST(test_strip_pin_receives_nothing);
     RUN_TEST(test_new_module_pin_starts_at_step_zero);
     RUN_TEST(test_pin_removed_stops_advancing);
-    RUN_TEST(test_seek_pin_sends_the_requested_step);
+    RUN_TEST(test_seek_request_is_honoured_on_the_next_tick);
     RUN_TEST(test_seek_clamps_out_of_range_step);
+    RUN_TEST(test_seek_is_dropped_when_the_pin_becomes_a_strip);
 
     return UNITY_END();
 }

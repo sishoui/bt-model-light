@@ -170,7 +170,7 @@ static void handle_apply(uint8_t seq) {
     if (sCfg) {
         for (uint8_t pin = 0; pin < PIN_COUNT; pin++) {
             if (sCfg->pins[pin].type == CONFIG_PIN_MODULE) {
-                modulePlaybackSeekPin(pin, 0);
+                modulePlaybackRequestSeek(pin, 0);
             }
         }
     }
@@ -205,7 +205,7 @@ static void handle_trigger_step(uint8_t seq, const uint8_t *payload, size_t len)
             // 永远进不去；它的"预览第 N 步"由时间轴对齐完成（#46）。
             // 步号越界由 modulePlaybackSeekPin 夹到 0。
             if (p->type == CONFIG_PIN_MODULE) {
-                modulePlaybackSeekPin(pin, si);
+                modulePlaybackRequestSeek(pin, si);
             }
         }
     }
