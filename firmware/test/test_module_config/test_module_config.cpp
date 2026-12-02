@@ -481,10 +481,12 @@ void test_blob_round_trip_restores_all_pins(void) {
     TEST_ASSERT_EQUAL_UINT16((uint16_t)n1 + 1, rn);
     TEST_ASSERT_EQUAL_UINT8_ARRAY(req1, read, rn);
 
-    // Restore only fills RAM: nothing is forwarded until a pin appears.
+    // Restore only fills RAM: nothing is forwarded until a pin appears as a
+    // module line. Production does that per pin in syncPinOwnership().
     moduleConfigPollForward();
     TEST_ASSERT_EQUAL_UINT16(0, moduleLinkTestByteCount(0));
-    moduleConfigForwardAll();
+    moduleConfigForwardPin(0);
+    moduleConfigForwardPin(1);
     poll_forward_and_pump();
     TEST_ASSERT_TRUE(moduleLinkTestByteCount(0) > 0);
     TEST_ASSERT_TRUE(moduleLinkTestByteCount(1) > 0);

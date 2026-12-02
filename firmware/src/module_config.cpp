@@ -175,14 +175,6 @@ void moduleConfigForwardPin(uint8_t pin) {
     MC_UNLOCK();
 }
 
-void moduleConfigForwardAll(void) {
-    MC_LOCK();
-    for (uint8_t pin = 0; pin < MODULE_LINK_PIN_COUNT; pin++) {
-        if (sSlot[pin].len != 0) sPendingForward |= (uint8_t)(1u << pin);
-    }
-    MC_UNLOCK();
-}
-
 // ---------------------------------------------------------------------------
 // 落盘
 // ---------------------------------------------------------------------------
@@ -308,7 +300,8 @@ int moduleConfigRestore(const uint8_t *blob, size_t len) {
     MC_LOCK();
     memcpy(sSlot, tmp, sizeof(sSlot));
     // 恢复出来的配置只进 RAM：模块上电是空的（module-frame-spec §13.3），
-    // 由调用方按需触发 moduleConfigForwardAll()。
+    // 由 main 的 syncPinOwnership() 在引脚确认为模块线时逐脚调
+    // moduleConfigForwardPin() 补发。
     sPendingForward = 0;
     for (uint8_t pin = 0; pin < MODULE_LINK_PIN_COUNT; pin++) sGen[pin]++;
     sPersistDirty = false;

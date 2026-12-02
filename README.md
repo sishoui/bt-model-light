@@ -101,7 +101,7 @@ CI 五个 job（`.github/workflows/ci.yml`）：代码生成一致性 + 小程�
 
 ## 状态
 
-已实现并可运行：固件（协议 1.2 / 固件 0.4，含 BLE OTA）、小程序（App 0.5，含用户配置页）、
+已实现并可运行：固件（协议 1.3 / 固件 0.4，含 BLE OTA 与外设模块配置 0x0C/0x0D）、小程序（App 0.5，含用户配置页）、
 后端 API + 管理后台（已上线 `http://117.72.163.247/api` 与 `/admin/`）、`protocol/` 定义与代码生成、测试 + CI。
 
 设计阶段的 spec 快照见 `SPEC.md`（= issue #20 正文）；进度与待办见 GitHub issues。

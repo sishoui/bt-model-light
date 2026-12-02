@@ -21,8 +21,6 @@
 #include <stddef.h>
 #include <stdbool.h>
 
-#include "mc_types.h"
-
 #ifdef __cplusplus
 extern "C" {
 #endif

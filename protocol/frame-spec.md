@@ -189,7 +189,10 @@ blob 总长 = `10 + body_len`。
   - 模块级效果为 0 时 `module_param_len` 必须为 0；通道效果为 0（该通道本步熄灭）时
     `param_len` 必须为 0。
 - 校验失败 → `0x04 参数非法`，模块配置保持不变（不转发、不落盘）。
-- 校验通过 → 主板落盘 `/modules.bin` + 转发一帧 `CONFIG`，并回 `STATUS_NOTIFY OK`（seq 回显）。
+- 校验通过 → 主板立即回 `STATUS_NOTIFY OK`（seq 回显），配置进 RAM；落盘 `/modules.bin`
+  与转发 `CONFIG` 帧由 frame task 随后执行（落盘按 600 ms 尾部防抖，ADR-0030；转发下一轮即发）。
+  命令路径不等 flash，因此 OK **不代表**已落盘——断电窗口内可能丢这一次写入。
+  读回按 RAM 答复：OK 之后立刻 `READ_MODULE_CONFIG` 一定能拿到同一份字节。
 - `READ_MODULE_CONFIG` 的 payload 只有 `pin:1`；回 `cmd=0x0D` 帧，payload =
   `[pin][模块 CONFIG payload]`，与写入字节完全一致。
   读回**不要求**引脚当前仍是模块线（切回灯带后配置仍保留，与 `pin.power` 同一口径）；

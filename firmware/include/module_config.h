@@ -74,9 +74,6 @@ void moduleConfigPollPersist(uint32_t now_ms);
 // 补发 CONFIG（module-frame-spec §13.3）；引脚从灯带切回模块线时同理。
 void moduleConfigForwardPin(uint8_t pin);
 
-// 把所有已保存的配置重新排队（启动恢复后、整批引脚变为模块线时）。
-void moduleConfigForwardAll(void);
-
 // 把当前全部配置编码成持久化 blob。返回字节数，0 表示缓冲不够。
 size_t moduleConfigEncodeBlob(uint8_t *out, size_t cap);
 
