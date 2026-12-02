@@ -1,0 +1,561 @@
+BL51 BANKED LINKER/LOCATER V6.22                                                        12/02/2026  21:45:58  PAGE 1
+
+
+BL51 BANKED LINKER/LOCATER V6.22, INVOKED BY:
+C:\KEIL_V5\C51\BIN\BL51.EXE MC_FRAME.OBJ, MC_STEP.OBJ, MC_EFFECT.OBJ, MC_PLAYBACK.OBJ, MC_SHELL.OBJ, MAIN.OBJ, STARTUP.O
+>> BJ TO MODULE.HEX
+
+
+MEMORY MODEL: LARGE
+
+
+INPUT MODULES INCLUDED:
+  MC_FRAME.OBJ (MC_FRAME)
+  MC_STEP.OBJ (MC_STEP)
+  MC_EFFECT.OBJ (MC_EFFECT)
+  MC_PLAYBACK.OBJ (MC_PLAYBACK)
+  MC_SHELL.OBJ (MC_SHELL)
+  MAIN.OBJ (MAIN)
+  STARTUP.OBJ (?C_STARTUP)
+  C:\KEIL_V5\C51\LIB\C51L.LIB (?C_INIT)
+  C:\KEIL_V5\C51\LIB\C51L.LIB (?C?COPY)
+  C:\KEIL_V5\C51\LIB\C51L.LIB (?C?CLDPTR)
+  C:\KEIL_V5\C51\LIB\C51L.LIB (?C?CLDOPTR)
+  C:\KEIL_V5\C51\LIB\C51L.LIB (?C?CSTPTR)
+  C:\KEIL_V5\C51\LIB\C51L.LIB (?C?CSTOPTR)
+  C:\KEIL_V5\C51\LIB\C51L.LIB (?C?IMUL)
+  C:\KEIL_V5\C51\LIB\C51L.LIB (?C?UIDIV)
+  C:\KEIL_V5\C51\LIB\C51L.LIB (?C?IILDX)
+  C:\KEIL_V5\C51\LIB\C51L.LIB (?C?ILDPTR)
+  C:\KEIL_V5\C51\LIB\C51L.LIB (?C?ILDOPTR)
+  C:\KEIL_V5\C51\LIB\C51L.LIB (?C?IILDOPTR)
+  C:\KEIL_V5\C51\LIB\C51L.LIB (?C?ISTPTR)
+  C:\KEIL_V5\C51\LIB\C51L.LIB (?C?ISTOPTR)
+  C:\KEIL_V5\C51\LIB\C51L.LIB (?C?ULDIV)
+  C:\KEIL_V5\C51\LIB\C51L.LIB (?C?ULCMP)
+  C:\KEIL_V5\C51\LIB\C51L.LIB (?C?LSHL)
+  C:\KEIL_V5\C51\LIB\C51L.LIB (?C?LLDXDATA)
+  C:\KEIL_V5\C51\LIB\C51L.LIB (?C?LLDXDATA0)
+  C:\KEIL_V5\C51\LIB\C51L.LIB (?C?LSTXDATA)
+  C:\KEIL_V5\C51\LIB\C51L.LIB (?C?LSTKXDATA)
+  C:\KEIL_V5\C51\LIB\C51L.LIB (?C?PLDXDATA)
+  C:\KEIL_V5\C51\LIB\C51L.LIB (?C?PSTXDATA)
+  C:\KEIL_V5\C51\LIB\C51L.LIB (?C?PLDPTR)
+  C:\KEIL_V5\C51\LIB\C51L.LIB (?C?PSTPTR)
+  C:\KEIL_V5\C51\LIB\C51L.LIB (?C?PLDOPTR)
+  C:\KEIL_V5\C51\LIB\C51L.LIB (?C?PSTOPTR)
+  C:\KEIL_V5\C51\LIB\C51L.LIB (?C?CCASE)
+  C:\KEIL_V5\C51\LIB\C51L.LIB (?C?LIMUL)
+  C:\KEIL_V5\C51\LIB\C51L.LIB (?C?MEMSET)
+  C:\KEIL_V5\C51\LIB\C51L.LIB (?C?PLDIDATA)
+  C:\KEIL_V5\C51\LIB\C51L.LIB (?C?PSTIDATA)
+  C:\KEIL_V5\C51\LIB\C51L.LIB (?C?PLDPDATA)
+  C:\KEIL_V5\C51\LIB\C51L.LIB (?C?PSTPDATA)
+  C:\KEIL_V5\C51\LIB\C51L.LIB (?C?PLDCODE)
+
+
+LINK MAP OF MODULE:  MODULE.HEX (MC_FRAME)
+
+
+            TYPE    BASE      LENGTH    RELOCATION   SEGMENT NAME
+            -----------------------------------------------------
+BL51 BANKED LINKER/LOCATER V6.22                                                      12/02/2026  21:45:58  PAGE 2
+
+
+
+            * * * * * * *   D A T A   M E M O R Y   * * * * * * *
+            REG     0000H     0008H     ABSOLUTE     "REG BANK 0"
+            DATA    0008H     004AH     UNIT         ?DT?MAIN
+            IDATA   0052H     0001H     UNIT         ?STACK
+
+            * * * * * * *  X D A T A   M E M O R Y  * * * * * * *
+            XDATA   0000H     01E8H     UNIT         ?XD?MAIN
+            XDATA   01E8H     0158H     UNIT         _XDATA_GROUP_
+            XDATA   0340H     0021H     UNIT         ?XD?MC_EFFECT
+            XDATA   0361H     0018H     UNIT         ?XD?_MC_FRAME_PARSE?MC_FRAME
+            XDATA   0379H     000DH     UNIT         ?XD?_MC_FRAME_ENCODE?MC_FRAME
+            XDATA   0386H     000BH     UNIT         ?XD?_MC_STEP_ENCODE?MC_STEP
+            XDATA   0391H     0009H     UNIT         ?XD?_MC_CONFIG_ENCODE?MC_STEP
+            XDATA   039AH     0008H     UNIT         ?XD?_MC_PLAYBACK_DUTY?MC_PLAYBACK
+            XDATA   03A2H     0006H     UNIT         ?XD?_MC_STATE_ENCODE?MC_STEP
+
+            * * * * * * *   C O D E   M E M O R Y   * * * * * * *
+            CODE    0000H     0003H     ABSOLUTE     
+            CODE    0003H     0008H     UNIT         ?PR?_MC_FRAME_SIZE?MC_FRAME
+            CODE    000BH     0003H     ABSOLUTE     
+            CODE    000EH     0015H     UNIT         ?PR?_MC_PARAM_U8?MC_EFFECT
+            CODE    0023H     0003H     ABSOLUTE     
+            CODE    0026H     05E9H     UNIT         ?C?LIB_CODE
+            CODE    060FH     0262H     UNIT         ?PR?_MC_STEP_DECODE?MC_STEP
+            CODE    0871H     0219H     UNIT         ?PR?_MC_PLAYBACK_TICK?MC_PLAYBACK
+            CODE    0A8AH     0218H     UNIT         ?PR?_MC_SHELL_ASSEMBLER_PUMP?MC_SHELL
+            CODE    0CA2H     01E1H     UNIT         ?PR?_MC_STEP_ENCODE?MC_STEP
+            CODE    0E83H     018FH     UNIT         ?PR?_FX_NAV?MC_EFFECT
+            CODE    1012H     015DH     UNIT         ?PR?_FX_BREATH?MC_EFFECT
+            CODE    116FH     0156H     UNIT         ?PR?_STEP_LEVELS?MC_PLAYBACK
+            CODE    12C5H     0137H     UNIT         ?PR?_MC_CONFIG_DECODE?MC_STEP
+            CODE    13FCH     012AH     UNIT         ?PR?_MC_FRAME_PARSE?MC_FRAME
+            CODE    1526H     0125H     UNIT         ?PR?_ASSEMBLER_DISPATCH?MC_SHELL
+            CODE    164BH     0112H     UNIT         ?PR?_MC_PLAYBACK_SET_STEP?MC_PLAYBACK
+            CODE    175DH     0109H     UNIT         ?PR?_FX_CHASE?MC_EFFECT
+            CODE    1866H     0108H     UNIT         ?PR?_DECODE_CHANNEL?MC_STEP
+            CODE    196EH     00F8H     UNIT         ?PR?_FX_CANDLE?MC_EFFECT
+            CODE    1A66H     00D7H     UNIT         ?PR?_MC_FRAME_ENCODE?MC_FRAME
+            CODE    1B3DH     00CFH     UNIT         ?PR?_MC_CONFIG_ENCODE?MC_STEP
+            CODE    1C0CH     00BEH     UNIT         ?PR?_MC_EFFECT_LEVEL?MC_EFFECT
+            CODE    1CCAH     00A3H     UNIT         ?PR?MAIN?MAIN
+            CODE    1D6DH     009CH     UNIT         ?PR?_FX_STROBE?MC_EFFECT
+            CODE    1E09H     0090H     UNIT         ?PR?_MC_STEP_PAYLOAD_DECODE?MC_STEP
+            CODE    1E99H     0086H     UNIT         ?C_C51STARTUP
+            CODE    1F1FH     0084H     UNIT         ?PR?_MC_SHELL_APPLY_STEP?MC_SHELL
+            CODE    1FA3H     0081H     UNIT         ?PR?_FX_FADE?MC_EFFECT
+            CODE    2024H     007CH     UNIT         ?PR?_MC_PLAYBACK_SET_CONFIG?MC_PLAYBACK
+            CODE    20A0H     007BH     UNIT         ?PR?_MC_PLAYBACK_INIT?MC_PLAYBACK
+            CODE    211BH     0072H     UNIT         ?PR?TIMER0_ISR?MAIN
+            CODE    218DH     0070H     UNIT         ?PR?_ASSEMBLER_APPLY?MC_SHELL
+            CODE    21FDH     006EH     UNIT         ?PR?_MC_SHELL_TICK?MC_SHELL
+            CODE    226BH     0060H     UNIT         ?PR?_MC_CRC8?MC_FRAME
+            CODE    22CBH     0060H     UNIT         ?PR?_MC_SHELL_RX_POP?MC_SHELL
+            CODE    232BH     005AH     UNIT         ?PR?_FX_BLINK?MC_EFFECT
+            CODE    2385H     0057H     UNIT         ?PR?_MC_SHELL_RX_PUSH?MC_SHELL
+            CODE    23DCH     0056H     UNIT         ?PR?_MC_MODULE_EFFECT_LEVEL?MC_EFFECT
+BL51 BANKED LINKER/LOCATER V6.22                                                      12/02/2026  21:45:58  PAGE 3
+
+
+            CODE    2432H     0048H     UNIT         ?PR?UART1_ISR?MAIN
+            CODE    247AH     0046H     UNIT         ?PR?_MC_STATE_DECODE?MC_STEP
+            CODE    24C0H     0045H     UNIT         ?PR?_MC_CLAMP_U16?MC_EFFECT
+            CODE    2505H     0045H     UNIT         ?PR?_MC_PLAYBACK_DUTY?MC_PLAYBACK
+            CODE    254AH     0042H     UNIT         ?PR?_MC_SHELL_ASSEMBLER_INIT?MC_SHELL
+            CODE    258CH     0040H     UNIT         ?PR?_MC_STATE_ENCODE?MC_STEP
+            CODE    25CCH     003CH     UNIT         ?PR?_MC_SHELL_APPLY_CONFIG?MC_SHELL
+            CODE    2608H     003CH     UNIT         ?PR?_MC_SHELL_APPLY_STATE?MC_SHELL
+            CODE    2644H     0038H     UNIT         ?PR?_MC_EFFECT_PARAM_LEN?MC_STEP
+            CODE    267CH     0032H     UNIT         ?PR?_MC_RENDER_LEVEL?MC_EFFECT
+            CODE    26AEH     002FH     UNIT         ?PR?_MC_HASH8?MC_EFFECT
+            CODE    26DDH     0026H     UNIT         ?C_INITSEG
+            CODE    2703H     0025H     UNIT         ?PR?_MC_SHELL_INIT?MC_SHELL
+            CODE    2728H     0024H     UNIT         ?PR?_MC_PLAYBACK_SET_STATE?MC_PLAYBACK
+            CODE    274CH     001EH     UNIT         ?PR?UART1_INIT?MAIN
+            CODE    276AH     001CH     UNIT         ?PR?_MC_GAMMA_DUTY?MC_EFFECT
+            CODE    2786H     001BH     UNIT         ?PR?_MC_SHELL_RX_INIT?MC_SHELL
+            CODE    27A1H     001AH     UNIT         ?PR?_MC_PHASE_WRAP?MC_EFFECT
+            CODE    27BBH     0017H     UNIT         ?PR?_MC_EFFECT_SCOPE?MC_STEP
+            CODE    27D2H     0017H     UNIT         ?PR?_MC_PARAM_U16?MC_EFFECT
+            CODE    27E9H     0016H     UNIT         ?PR?TIMER0_INIT?MAIN
+            CODE    27FFH     0011H     UNIT         ?PR?PWMA_INIT?MAIN
+            CODE    2810H     000EH     UNIT         ?PR?_RD_U16LE?MC_STEP
+            CODE    281EH     000BH     UNIT         ?PR?_WR_U16LE?MC_STEP
+            CODE    2829H     000AH     UNIT         ?PR?_MC_SHELL_RX_AVAILABLE?MC_SHELL
+            CODE    2833H     0007H     UNIT         ?PR?_MC_RENDER_DUTY?MC_EFFECT
+            CODE    283AH     0006H     UNIT         ?PR?_FX_SOLID?MC_EFFECT
+
+
+
+OVERLAY MAP OF MODULE:   MODULE.HEX (MC_FRAME)
+
+
+SEGMENT                                           XDATA_GROUP
+  +--> CALLED SEGMENT                           START    LENGTH
+---------------------------------------------------------------
+?PR?UART1_ISR?MAIN                              -----    -----
+  +--> ?PR?_MC_SHELL_RX_PUSH?MC_SHELL
+
+*** NEW ROOT ***************************************************
+
+?PR?TIMER0_ISR?MAIN                             01E8H    0004H
+  +--> ?PR?_MC_SHELL_TICK?MC_SHELL
+
+?PR?_MC_SHELL_TICK?MC_SHELL                     01ECH    0008H
+  +--> ?PR?_MC_PLAYBACK_TICK?MC_PLAYBACK
+
+?PR?_MC_PLAYBACK_TICK?MC_PLAYBACK               01F4H    0011H
+  +--> ?PR?_STEP_LEVELS?MC_PLAYBACK
+
+?PR?_STEP_LEVELS?MC_PLAYBACK                    0284H    000BH
+  +--> ?PR?_MC_MODULE_EFFECT_LEVEL?MC_EFFECT
+  +--> ?PR?_MC_RENDER_LEVEL?MC_EFFECT
+  +--> ?PR?_MC_EFFECT_LEVEL?MC_EFFECT
+
+?PR?_MC_MODULE_EFFECT_LEVEL?MC_EFFECT           028FH    0008H
+  +--> ?PR?_FX_CHASE?MC_EFFECT
+BL51 BANKED LINKER/LOCATER V6.22                                                      12/02/2026  21:45:58  PAGE 4
+
+
+  +--> ?PR?_FX_NAV?MC_EFFECT
+
+?PR?_FX_CHASE?MC_EFFECT                         0297H    000EH
+  +--> ?PR?_MC_PARAM_U8?MC_EFFECT
+  +--> ?PR?_MC_PARAM_U16?MC_EFFECT
+  +--> ?PR?_MC_CLAMP_U16?MC_EFFECT
+  +--> ?PR?_MC_PHASE_WRAP?MC_EFFECT
+
+?PR?_MC_CLAMP_U16?MC_EFFECT                     02AAH    0004H
+  +--> ?PR?_MC_PARAM_U16?MC_EFFECT
+
+?PR?_FX_NAV?MC_EFFECT                           0297H    0011H
+  +--> ?PR?_MC_PARAM_U16?MC_EFFECT
+  +--> ?PR?_MC_CLAMP_U16?MC_EFFECT
+  +--> ?PR?_MC_PARAM_U8?MC_EFFECT
+  +--> ?PR?_MC_PHASE_WRAP?MC_EFFECT
+
+?PR?_MC_RENDER_LEVEL?MC_EFFECT                  028FH    0003H
+
+?PR?_MC_EFFECT_LEVEL?MC_EFFECT                  028FH    0006H
+  +--> ?PR?_FX_SOLID?MC_EFFECT
+  +--> ?PR?_FX_BLINK?MC_EFFECT
+  +--> ?PR?_FX_FADE?MC_EFFECT
+  +--> ?PR?_FX_BREATH?MC_EFFECT
+  +--> ?PR?_FX_STROBE?MC_EFFECT
+  +--> ?PR?_FX_CANDLE?MC_EFFECT
+
+?PR?_FX_SOLID?MC_EFFECT                         -----    -----
+  +--> ?PR?_MC_PARAM_U8?MC_EFFECT
+
+?PR?_FX_BLINK?MC_EFFECT                         0295H    0007H
+  +--> ?PR?_MC_CLAMP_U16?MC_EFFECT
+  +--> ?PR?_MC_PHASE_WRAP?MC_EFFECT
+  +--> ?PR?_MC_PARAM_U8?MC_EFFECT
+
+?PR?_FX_FADE?MC_EFFECT                          0295H    0009H
+  +--> ?PR?_MC_PARAM_U16?MC_EFFECT
+  +--> ?PR?_MC_CLAMP_U16?MC_EFFECT
+  +--> ?PR?_MC_PARAM_U8?MC_EFFECT
+  +--> ?PR?_MC_PHASE_WRAP?MC_EFFECT
+
+?PR?_FX_BREATH?MC_EFFECT                        0295H    0015H
+  +--> ?PR?_MC_PARAM_U16?MC_EFFECT
+  +--> ?PR?_MC_CLAMP_U16?MC_EFFECT
+  +--> ?PR?_MC_PARAM_U8?MC_EFFECT
+  +--> ?PR?_MC_PHASE_WRAP?MC_EFFECT
+
+?PR?_FX_STROBE?MC_EFFECT                        0295H    0009H
+  +--> ?PR?_MC_PARAM_U16?MC_EFFECT
+  +--> ?PR?_MC_CLAMP_U16?MC_EFFECT
+  +--> ?PR?_MC_PARAM_U8?MC_EFFECT
+  +--> ?PR?_MC_PHASE_WRAP?MC_EFFECT
+
+?PR?_FX_CANDLE?MC_EFFECT                        0295H    000CH
+  +--> ?PR?_MC_PARAM_U8?MC_EFFECT
+  +--> ?PR?_MC_HASH8?MC_EFFECT
+
+BL51 BANKED LINKER/LOCATER V6.22                                                      12/02/2026  21:45:58  PAGE 5
+
+
+*** NEW ROOT ***************************************************
+
+?C_C51STARTUP                                   -----    -----
+  +--> ?PR?MAIN?MAIN
+  +--> ?C_INITSEG
+
+?PR?MAIN?MAIN                                   022FH    0001H
+  +--> ?PR?_MC_SHELL_RX_INIT?MC_SHELL
+  +--> ?PR?_MC_SHELL_ASSEMBLER_INIT?MC_SHELL
+  +--> ?PR?_MC_SHELL_INIT?MC_SHELL
+  +--> ?PR?PWMA_INIT?MAIN
+  +--> ?PR?UART1_INIT?MAIN
+  +--> ?PR?TIMER0_INIT?MAIN
+  +--> ?PR?_MC_SHELL_ASSEMBLER_PUMP?MC_SHELL
+
+?PR?_MC_SHELL_ASSEMBLER_INIT?MC_SHELL           0230H    0009H
+
+?PR?_MC_SHELL_INIT?MC_SHELL                     0230H    0003H
+  +--> ?PR?_MC_PLAYBACK_INIT?MC_PLAYBACK
+
+?PR?_MC_PLAYBACK_INIT?MC_PLAYBACK               0233H    0003H
+
+?PR?_MC_SHELL_ASSEMBLER_PUMP?MC_SHELL           0230H    0010H
+  +--> ?PR?_MC_SHELL_RX_POP?MC_SHELL
+  +--> ?PR?_ASSEMBLER_DISPATCH?MC_SHELL
+  +--> ?PR?_ASSEMBLER_APPLY?MC_SHELL
+
+?PR?_MC_SHELL_RX_POP?MC_SHELL                   0240H    0006H
+
+?PR?_ASSEMBLER_DISPATCH?MC_SHELL                0240H    0014H
+  +--> ?PR?_MC_CRC8?MC_FRAME
+
+?PR?_MC_CRC8?MC_FRAME                           0254H    0006H
+
+?PR?_ASSEMBLER_APPLY?MC_SHELL                   0240H    0009H
+  +--> ?PR?_MC_SHELL_APPLY_CONFIG?MC_SHELL
+  +--> ?PR?_MC_SHELL_APPLY_STEP?MC_SHELL
+  +--> ?PR?_MC_SHELL_APPLY_STATE?MC_SHELL
+
+?PR?_MC_SHELL_APPLY_CONFIG?MC_SHELL             0249H    00CCH
+  +--> ?PR?_MC_CONFIG_DECODE?MC_STEP
+  +--> ?PR?_MC_PLAYBACK_SET_CONFIG?MC_PLAYBACK
+
+?PR?_MC_CONFIG_DECODE?MC_STEP                   0315H    000CH
+  +--> ?PR?_MC_STEP_DECODE?MC_STEP
+
+?PR?_MC_STEP_DECODE?MC_STEP                     0321H    0013H
+  +--> ?PR?_RD_U16LE?MC_STEP
+  +--> ?PR?_MC_EFFECT_PARAM_LEN?MC_STEP
+  +--> ?PR?_MC_EFFECT_SCOPE?MC_STEP
+  +--> ?PR?_DECODE_CHANNEL?MC_STEP
+
+?PR?_DECODE_CHANNEL?MC_STEP                     0334H    000CH
+  +--> ?PR?_MC_EFFECT_PARAM_LEN?MC_STEP
+  +--> ?PR?_MC_EFFECT_SCOPE?MC_STEP
+
+?PR?_MC_PLAYBACK_SET_CONFIG?MC_PLAYBACK         0315H    0006H
+BL51 BANKED LINKER/LOCATER V6.22                                                      12/02/2026  21:45:58  PAGE 6
+
+
+
+?PR?_MC_SHELL_APPLY_STEP?MC_SHELL               0249H    002FH
+  +--> ?PR?_MC_STEP_PAYLOAD_DECODE?MC_STEP
+  +--> ?PR?_MC_PLAYBACK_SET_STEP?MC_PLAYBACK
+
+?PR?_MC_STEP_PAYLOAD_DECODE?MC_STEP             0278H    000DH
+  +--> ?PR?_MC_STEP_DECODE?MC_STEP
+
+?PR?_MC_PLAYBACK_SET_STEP?MC_PLAYBACK           0278H    000CH
+  +--> ?PR?_STEP_LEVELS?MC_PLAYBACK
+
+?PR?_MC_SHELL_APPLY_STATE?MC_SHELL              0249H    0009H
+  +--> ?PR?_MC_STATE_DECODE?MC_STEP
+  +--> ?PR?_MC_PLAYBACK_SET_STATE?MC_PLAYBACK
+
+?PR?_MC_STATE_DECODE?MC_STEP                    0252H    0007H
+
+?PR?_MC_PLAYBACK_SET_STATE?MC_PLAYBACK          0252H    0006H
+
+
+
+SYMBOL TABLE OF MODULE:  MODULE.HEX (MC_FRAME)
+
+  VALUE           TYPE          NAME
+  ----------------------------------
+
+  -------         MODULE        ?C?COPY
+  C:00F6H         PUBLIC        ?C?COPY
+  -------         ENDMOD        ?C?COPY
+
+  -------         MODULE        ?C?CLDPTR
+  C:011CH         PUBLIC        ?C?CLDPTR
+  -------         ENDMOD        ?C?CLDPTR
+
+  -------         MODULE        ?C?CLDOPTR
+  C:0135H         PUBLIC        ?C?CLDOPTR
+  -------         ENDMOD        ?C?CLDOPTR
+
+  -------         MODULE        ?C?CSTPTR
+  C:0162H         PUBLIC        ?C?CSTPTR
+  -------         ENDMOD        ?C?CSTPTR
+
+  -------         MODULE        ?C?CSTOPTR
+  C:0174H         PUBLIC        ?C?CSTOPTR
+  -------         ENDMOD        ?C?CSTOPTR
+
+  -------         MODULE        ?C?IMUL
+  C:0196H         PUBLIC        ?C?IMUL
+  -------         ENDMOD        ?C?IMUL
+
+  -------         MODULE        ?C?UIDIV
+  C:01A8H         PUBLIC        ?C?UIDIV
+  -------         ENDMOD        ?C?UIDIV
+
+  -------         MODULE        ?C?IILDX
+  C:01FDH         PUBLIC        ?C?IILDX
+  -------         ENDMOD        ?C?IILDX
+BL51 BANKED LINKER/LOCATER V6.22                                                      12/02/2026  21:45:58  PAGE 7
+
+
+
+  -------         MODULE        ?C?ILDPTR
+  C:0213H         PUBLIC        ?C?ILDPTR
+  -------         ENDMOD        ?C?ILDPTR
+
+  -------         MODULE        ?C?ILDOPTR
+  C:023EH         PUBLIC        ?C?ILDOPTR
+  -------         ENDMOD        ?C?ILDOPTR
+
+  -------         MODULE        ?C?IILDOPTR
+  C:0276H         PUBLIC        ?C?IILDOPTR
+  -------         ENDMOD        ?C?IILDOPTR
+
+  -------         MODULE        ?C?ISTPTR
+  C:02C3H         PUBLIC        ?C?ISTPTR
+  -------         ENDMOD        ?C?ISTPTR
+
+  -------         MODULE        ?C?ISTOPTR
+  C:02E2H         PUBLIC        ?C?ISTOPTR
+  -------         ENDMOD        ?C?ISTOPTR
+
+  -------         MODULE        ?C?ULDIV
+  C:034BH         PUBLIC        ?C?ULDIV
+  -------         ENDMOD        ?C?ULDIV
+
+  -------         MODULE        ?C?ULCMP
+  C:03DDH         PUBLIC        ?C?ULCMP
+  -------         ENDMOD        ?C?ULCMP
+
+  -------         MODULE        ?C?LSHL
+  C:03EEH         PUBLIC        ?C?LSHL
+  -------         ENDMOD        ?C?LSHL
+
+  -------         MODULE        ?C?LLDXDATA
+  C:0401H         PUBLIC        ?C?LLDXDATA
+  -------         ENDMOD        ?C?LLDXDATA
+
+  -------         MODULE        ?C?LLDXDATA0
+  C:040DH         PUBLIC        ?C?LLDXDATA0
+  -------         ENDMOD        ?C?LLDXDATA0
+
+  -------         MODULE        ?C?LSTXDATA
+  C:0419H         PUBLIC        ?C?LSTXDATA
+  -------         ENDMOD        ?C?LSTXDATA
+
+  -------         MODULE        ?C?LSTKXDATA
+  C:0425H         PUBLIC        ?C?LSTKXDATA
+  -------         ENDMOD        ?C?LSTKXDATA
+
+  -------         MODULE        ?C?PLDXDATA
+  C:0456H         PUBLIC        ?C?PLDXDATA
+  -------         ENDMOD        ?C?PLDXDATA
+
+  -------         MODULE        ?C?PSTXDATA
+  C:045FH         PUBLIC        ?C?PSTXDATA
+  -------         ENDMOD        ?C?PSTXDATA
+
+BL51 BANKED LINKER/LOCATER V6.22                                                      12/02/2026  21:45:58  PAGE 8
+
+
+  -------         MODULE        ?C?PLDPTR
+  C:0468H         PUBLIC        ?C?PLDPTR
+  -------         ENDMOD        ?C?PLDPTR
+
+  -------         MODULE        ?C?PSTPTR
+  C:0488H         PUBLIC        ?C?PSTPTR
+  -------         ENDMOD        ?C?PSTPTR
+
+  -------         MODULE        ?C?PLDOPTR
+  C:04D7H         PUBLIC        ?C?PLDOPTR
+  -------         ENDMOD        ?C?PLDOPTR
+
+  -------         MODULE        ?C?PSTOPTR
+  C:0507H         PUBLIC        ?C?PSTOPTR
+  -------         ENDMOD        ?C?PSTOPTR
+
+  -------         MODULE        ?C?CCASE
+  C:0560H         PUBLIC        ?C?CCASE
+  -------         ENDMOD        ?C?CCASE
+
+  -------         MODULE        ?C?LIMUL
+  C:0586H         PUBLIC        ?C?LIMUL
+  -------         ENDMOD        ?C?LIMUL
+
+  -------         MODULE        ?C?MEMSET
+  C:05B3H         PUBLIC        ?C?MEMSET
+  -------         ENDMOD        ?C?MEMSET
+
+  -------         MODULE        ?C?PLDIDATA
+  C:05DFH         PUBLIC        ?C?PLDIDATA
+  -------         ENDMOD        ?C?PLDIDATA
+
+  -------         MODULE        ?C?PSTIDATA
+  C:05E8H         PUBLIC        ?C?PSTIDATA
+  -------         ENDMOD        ?C?PSTIDATA
+
+  -------         MODULE        ?C?PLDPDATA
+  C:05F1H         PUBLIC        ?C?PLDPDATA
+  -------         ENDMOD        ?C?PLDPDATA
+
+  -------         MODULE        ?C?PSTPDATA
+  C:05FAH         PUBLIC        ?C?PSTPDATA
+  -------         ENDMOD        ?C?PSTPDATA
+
+  -------         MODULE        ?C?PLDCODE
+  C:0603H         PUBLIC        ?C?PLDCODE
+  -------         ENDMOD        ?C?PLDCODE
+
+*** WARNING L16: UNCALLED SEGMENT, IGNORED FOR OVERLAY PROCESS
+    SEGMENT: ?PR?_MC_FRAME_ENCODE?MC_FRAME
+
+*** WARNING L16: UNCALLED SEGMENT, IGNORED FOR OVERLAY PROCESS
+    SEGMENT: ?PR?_MC_FRAME_PARSE?MC_FRAME
+
+*** WARNING L16: UNCALLED SEGMENT, IGNORED FOR OVERLAY PROCESS
+    SEGMENT: ?PR?_MC_CONFIG_ENCODE?MC_STEP
+
+BL51 BANKED LINKER/LOCATER V6.22                                                      12/02/2026  21:45:58  PAGE 9
+
+
+*** WARNING L16: UNCALLED SEGMENT, IGNORED FOR OVERLAY PROCESS
+    SEGMENT: ?PR?_MC_STATE_ENCODE?MC_STEP
+
+*** WARNING L16: UNCALLED SEGMENT, IGNORED FOR OVERLAY PROCESS
+    SEGMENT: ?PR?_MC_RENDER_DUTY?MC_EFFECT
+
+*** WARNING L16: UNCALLED SEGMENT, IGNORED FOR OVERLAY PROCESS
+    SEGMENT: ?PR?_MC_PLAYBACK_DUTY?MC_PLAYBACK
+
+*** WARNING L16: UNCALLED SEGMENT, IGNORED FOR OVERLAY PROCESS
+    SEGMENT: ?PR?_MC_SHELL_RX_AVAILABLE?MC_SHELL
+
+*** WARNING L15: MULTIPLE CALL TO SEGMENT
+    SEGMENT: ?PR?_STEP_LEVELS?MC_PLAYBACK
+    CALLER1: ?PR?TIMER0_ISR?MAIN
+    CALLER2: ?C_C51STARTUP
+
+*** WARNING L15: MULTIPLE CALL TO SEGMENT
+    SEGMENT: ?PR?_MC_MODULE_EFFECT_LEVEL?MC_EFFECT
+    CALLER1: ?PR?TIMER0_ISR?MAIN
+    CALLER2: ?C_C51STARTUP
+
+*** WARNING L15: MULTIPLE CALL TO SEGMENT
+    SEGMENT: ?PR?_FX_CHASE?MC_EFFECT
+    CALLER1: ?PR?TIMER0_ISR?MAIN
+    CALLER2: ?C_C51STARTUP
+
+*** WARNING L15: MULTIPLE CALL TO SEGMENT
+    SEGMENT: ?PR?_MC_CLAMP_U16?MC_EFFECT
+    CALLER1: ?PR?TIMER0_ISR?MAIN
+    CALLER2: ?C_C51STARTUP
+
+*** WARNING L15: MULTIPLE CALL TO SEGMENT
+    SEGMENT: ?PR?_FX_NAV?MC_EFFECT
+    CALLER1: ?PR?TIMER0_ISR?MAIN
+    CALLER2: ?C_C51STARTUP
+
+*** WARNING L15: MULTIPLE CALL TO SEGMENT
+    SEGMENT: ?PR?_MC_RENDER_LEVEL?MC_EFFECT
+    CALLER1: ?PR?TIMER0_ISR?MAIN
+    CALLER2: ?C_C51STARTUP
+
+*** WARNING L15: MULTIPLE CALL TO SEGMENT
+    SEGMENT: ?PR?_MC_EFFECT_LEVEL?MC_EFFECT
+    CALLER1: ?PR?TIMER0_ISR?MAIN
+    CALLER2: ?C_C51STARTUP
+
+*** WARNING L15: MULTIPLE CALL TO SEGMENT
+    SEGMENT: ?PR?_FX_BLINK?MC_EFFECT
+    CALLER1: ?PR?TIMER0_ISR?MAIN
+    CALLER2: ?C_C51STARTUP
+
+*** WARNING L15: MULTIPLE CALL TO SEGMENT
+    SEGMENT: ?PR?_FX_FADE?MC_EFFECT
+    CALLER1: ?PR?TIMER0_ISR?MAIN
+    CALLER2: ?C_C51STARTUP
+
+BL51 BANKED LINKER/LOCATER V6.22                                                      12/02/2026  21:45:58  PAGE 10
+
+
+*** WARNING L15: MULTIPLE CALL TO SEGMENT
+    SEGMENT: ?PR?_FX_BREATH?MC_EFFECT
+    CALLER1: ?PR?TIMER0_ISR?MAIN
+    CALLER2: ?C_C51STARTUP
+
+*** WARNING L15: MULTIPLE CALL TO SEGMENT
+    SEGMENT: ?PR?_FX_STROBE?MC_EFFECT
+    CALLER1: ?PR?TIMER0_ISR?MAIN
+    CALLER2: ?C_C51STARTUP
+
+*** WARNING L15: MULTIPLE CALL TO SEGMENT
+    SEGMENT: ?PR?_FX_CANDLE?MC_EFFECT
+    CALLER1: ?PR?TIMER0_ISR?MAIN
+    CALLER2: ?C_C51STARTUP
+
+Program Size: data=83.0 xdata=936 code=10304
+LINK/LOCATE RUN COMPLETE.  19 WARNING(S),  0 ERROR(S)
