@@ -1369,6 +1369,8 @@
 .module-editor__picker {
   flex: 1;
   min-width: 150rpx;
+  /* --narrow 改 width：宽度变化要渐变，不能瞬跳。 */
+  transition: width var(--bt-dur) var(--bt-ease-out);
 }
 
 .module-editor__picker--narrow {
@@ -1428,7 +1430,8 @@
   font-size: 20rpx;
   line-height: 1;
   transition: background-color var(--bt-dur) var(--bt-ease-out),
-    color var(--bt-dur) var(--bt-ease-out);
+    color var(--bt-dur) var(--bt-ease-out),
+    opacity var(--bt-dur) var(--bt-ease-out);
 }
 
 .module-effect-pill--on {
@@ -1484,6 +1487,8 @@
 .module-editor__channel {
   padding: 8rpx 12rpx;
   border-bottom: 1rpx solid var(--bt-color-border);
+  /* --taken 会改 opacity：基类带过渡，否则接管瞬间整卡"啪"地变灰。 */
+  transition: opacity var(--bt-dur) var(--bt-ease-out);
 }
 
 .module-editor__channel--taken {
@@ -1525,7 +1530,8 @@
   font-size: 18rpx;
   line-height: 1;
   transition: background-color var(--bt-dur) var(--bt-ease-out),
-    color var(--bt-dur) var(--bt-ease-out);
+    color var(--bt-dur) var(--bt-ease-out),
+    opacity var(--bt-dur) var(--bt-ease-out);
 }
 
 .channel-effect-pill--on {
