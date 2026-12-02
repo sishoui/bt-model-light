@@ -84,6 +84,13 @@ bool moduleLinkPortIdle(void) {
     return true;
 }
 
+void moduleLinkPortForget(uint8_t pin) {
+    if (pin >= MODULE_LINK_PIN_COUNT) return;
+    // 只清记账，不碰 GPIO：调用方（灯带侧）已经把该 GPIO 改接到 RMT/普通
+    // 输出，这里再去 connect_out_signal 会把信号从 RMT 手里抢走。
+    sAttached &= (uint8_t)~(1u << pin);
+}
+
 bool moduleLinkPortWrite(uint8_t pin, const uint8_t *frame, uint16_t len) {
     if (!sReady || pin >= MODULE_LINK_PIN_COUNT || len == 0) return false;
 
@@ -93,7 +100,14 @@ bool moduleLinkPortWrite(uint8_t pin, const uint8_t *frame, uint16_t len) {
     if (uart_get_tx_buffer_free_size(MODULE_LINK_UART, &free_tx) != ESP_OK) return false;
     if (free_tx < (size_t)len) return false;
 
-    // 已经交还给灯带的引脚从"已挂载"集合里忘掉，不对它做任何 GPIO 操作。
+    // 已经交还给灯带的引脚：只从"已挂载"集合里忘掉，**不做任何 GPIO 操作**。
+    //
+    // 这是刻意的，别改成"顺手把矩阵接回 SIG_GPIO_OUT_IDX"：引脚从模块线
+    // 改回灯带时，ledSetPinEnabled() 会先 clear() + show()，而 Adafruit
+    // NeoPixel 的 rmtInit() 已经把该 GPIO 的矩阵输出重新接到 RMT 上，UART
+    // 信号此刻已经不在那根线上了。我们再显式摘一次，等于把信号从 RMT 手里
+    // 抢走，灯带会停刷新。（顺序保证：main.cpp 的 syncPinOwnership() 先
+    // ledSetEnabledMask()、后 moduleLinkSetPinMask()。）
     sAttached &= moduleLinkGetPinMask();
 
     // 摘掉其它仍属模块线的引脚：TX 信号此刻只能出现在目标引脚上。

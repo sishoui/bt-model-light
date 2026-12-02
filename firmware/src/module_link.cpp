@@ -85,7 +85,14 @@ void moduleLinkInit(void) {
 }
 
 void moduleLinkSetPinMask(uint8_t mask) {
+    uint8_t removed = (uint8_t)(sPinMask & ~mask);
     sPinMask = mask;
+    // 不再属于模块线的引脚：通知端口忘掉它的 TX 路由。灯带侧已经把那个
+    // GPIO 改接到 RMT，端口若继续以为"UART 还挂在这脚上"，下次切回来时会
+    // 跳过 uart_set_pin，字节直接丢掉。
+    for (uint8_t pin = 0; pin < MODULE_LINK_PIN_COUNT; pin++) {
+        if (removed & (uint8_t)(1u << pin)) moduleLinkPortForget(pin);
+    }
 }
 
 uint8_t moduleLinkGetPinMask(void) {

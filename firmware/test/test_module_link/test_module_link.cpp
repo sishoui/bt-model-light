@@ -28,6 +28,7 @@ void moduleLinkTestReset(void);
 void moduleLinkTestSetBusy(bool busy);
 uint16_t moduleLinkTestTakeBytes(uint8_t pin, uint8_t *out, uint16_t cap);
 uint16_t moduleLinkTestByteCount(uint8_t pin);
+uint8_t moduleLinkTestAttached(void);
 
 extern "C" void setUp(void) {}
 extern "C" void tearDown(void) {}
@@ -328,6 +329,46 @@ void test_repeated_state_coalesces(void) {
     TEST_ASSERT_EQUAL_UINT16(0, st.dropped);
 }
 
+// ---- pin ownership churn ------------------------------------------------
+
+void test_pin_reacquired_after_strip_round_trip(void) {
+    // module -> strip -> module on the same pin. The port must forget the
+    // route when the pin leaves (the strip driver rebinds that GPIO to RMT),
+    // then route it again when it comes back. Without the forget the port
+    // would still believe the route is live, skip uart_set_pin, and the
+    // bytes would go to a GPIO now owned by RMT — silently lost.
+    reset_with_mask(0x01);
+    uint8_t payload[1] = {0x00};
+    moduleLinkSend(0, MODULE_FRAME_STEP, payload, 1);
+    moduleLinkPump();
+    TEST_ASSERT_EQUAL_HEX8(0x01, moduleLinkTestAttached());
+
+    // Config turns pin 0 into a strip pin: led driver rebinds it to RMT.
+    moduleLinkSetPinMask(0x00);
+    TEST_ASSERT_EQUAL_HEX8(0x00, moduleLinkTestAttached());
+
+    // Back to a module line: the next frame must route it again.
+    moduleLinkSetPinMask(0x01);
+    moduleLinkSend(0, MODULE_FRAME_STEP, payload, 1);
+    moduleLinkPump();
+    TEST_ASSERT_EQUAL_HEX8(0x01, moduleLinkTestAttached());
+    TEST_ASSERT_EQUAL_UINT16(12, moduleLinkTestByteCount(0)); // two 6-byte frames
+}
+
+void test_unaffected_pin_keeps_its_route(void) {
+    // Dropping one pin must not disturb the route bookkeeping of the others.
+    reset_with_mask(0x03);
+    uint8_t payload[1] = {0x00};
+    moduleLinkSend(0, MODULE_FRAME_STEP, payload, 1);
+    moduleLinkSend(1, MODULE_FRAME_STEP, payload, 1);
+    moduleLinkPump();
+    moduleLinkPump();
+    TEST_ASSERT_EQUAL_HEX8(0x03, moduleLinkTestAttached());
+
+    moduleLinkSetPinMask(0x02);   // pin 0 back to strip, pin 1 stays
+    TEST_ASSERT_EQUAL_HEX8(0x02, moduleLinkTestAttached());
+}
+
 // ---- main ----------------------------------------------------------------
 
 int main(int argc, char **argv) {
@@ -345,5 +386,7 @@ int main(int argc, char **argv) {
     RUN_TEST(test_queue_overflow_is_reported);
     RUN_TEST(test_state_broadcast_covers_module_pins_only);
     RUN_TEST(test_repeated_state_coalesces);
+    RUN_TEST(test_pin_reacquired_after_strip_round_trip);
+    RUN_TEST(test_unaffected_pin_keeps_its_route);
     return UNITY_END();
 }

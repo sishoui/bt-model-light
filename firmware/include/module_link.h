@@ -66,6 +66,14 @@ bool moduleLinkPortIdle(void);
 // 返回 false 表示当前写不下（缓冲不够），一个字节都不应落下。
 bool moduleLinkPortWrite(uint8_t pin, const uint8_t *frame, uint16_t len);
 
+// 忘掉某条引脚的 TX 路由（不碰 GPIO 本身）。
+//
+// 引脚在"模块线"与"灯带"之间切换时由 moduleLinkSetPinMask() 调用：灯带侧
+// 会把那个 GPIO 改接到 RMT，端口原先记录的"UART 已挂在此脚"随即失效。
+// 不通知的话，快速来回切（模块 → 灯带 → 模块）之后端口仍以为路由还在，
+// 跳过 uart_set_pin，字节就发到已归 RMT 的引脚上、直接丢掉。
+void moduleLinkPortForget(uint8_t pin);
+
 // 引脚类型掩码：bit i = 1 表示引脚 i 是模块线。main 每轮从 device_config_t
 // 推导后推入，配置一变门控就跟着变（排队中的帧在出队时还会复核一次）。
 void moduleLinkSetPinMask(uint8_t mask);
