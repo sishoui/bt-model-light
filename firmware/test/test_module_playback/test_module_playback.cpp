@@ -36,6 +36,7 @@ void moduleLinkTestSetBusy(bool busy);
 uint16_t moduleLinkTestTakeBytes(uint8_t pin, uint8_t *out, uint16_t cap);
 uint16_t moduleLinkTestByteCount(uint8_t pin);
 void moduleConfigPersistTestReset(bool saveResult);
+uint8_t modulePlaybackTestStep(uint8_t pin);   // native-only hook
 
 extern "C" void setUp(void) {}
 extern "C" void tearDown(void) {}
@@ -274,7 +275,7 @@ void test_new_module_pin_starts_at_step_zero(void) {
         moduleLinkPump();
     }
 
-    TEST_ASSERT_EQUAL_UINT8(0, modulePlaybackStep(2));
+    TEST_ASSERT_EQUAL_UINT8(0, modulePlaybackTestStep(2));
     TEST_ASSERT_EQUAL_UINT8(1, count_frames(2, MODULE_FRAME_CONFIG));
     TEST_ASSERT_EQUAL_UINT8(1, count_frames(2, MODULE_FRAME_STEP));
 }
@@ -374,7 +375,7 @@ void test_pin_power_on_restarts_from_step_zero(void) {
         modulePlaybackTick(10);
         moduleLinkPump();
     }
-    TEST_ASSERT_EQUAL_UINT8(2, modulePlaybackStep(0));
+    TEST_ASSERT_EQUAL_UINT8(2, modulePlaybackTestStep(0));
 
     modulePlaybackSetPinPower(0, false);
     moduleLinkPump();
@@ -382,7 +383,7 @@ void test_pin_power_on_restarts_from_step_zero(void) {
     modulePlaybackSetPinPower(0, true);
     moduleLinkPump();
 
-    TEST_ASSERT_EQUAL_UINT8(0, modulePlaybackStep(0));
+    TEST_ASSERT_EQUAL_UINT8(0, modulePlaybackTestStep(0));
     uint8_t types[8];
     TEST_ASSERT_EQUAL_UINT8(1, take_frames(0, types, sizeof(types)));
     TEST_ASSERT_EQUAL_HEX8(MODULE_FRAME_STEP, types[0]);
@@ -517,7 +518,7 @@ void test_dropped_step_only_costs_one_step(void) {
         moduleLinkPump();
     }
 
-    TEST_ASSERT_EQUAL_UINT8(2, modulePlaybackStep(0));
+    TEST_ASSERT_EQUAL_UINT8(2, modulePlaybackTestStep(0));
     uint8_t types[8];
     TEST_ASSERT_EQUAL_UINT8(1, take_frames(0, types, sizeof(types)));
     TEST_ASSERT_EQUAL_HEX8(MODULE_FRAME_STEP, types[0]);
@@ -568,7 +569,7 @@ void test_seek_request_is_honoured_on_the_next_tick(void) {
                                             &plen, &consumed));
     TEST_ASSERT_EQUAL_HEX8(MODULE_FRAME_STEP, type);
     TEST_ASSERT_EQUAL_UINT8(2, pl[0]);   // step index
-    TEST_ASSERT_EQUAL_UINT8(2, modulePlaybackStep(0));
+    TEST_ASSERT_EQUAL_UINT8(2, modulePlaybackTestStep(0));
 }
 
 void test_seek_clamps_out_of_range_step(void) {
@@ -580,7 +581,7 @@ void test_seek_clamps_out_of_range_step(void) {
 
     modulePlaybackRequestSeek(0, 9);
     modulePlaybackTick(10);
-    TEST_ASSERT_EQUAL_UINT8(0, modulePlaybackStep(0));
+    TEST_ASSERT_EQUAL_UINT8(0, modulePlaybackTestStep(0));
 }
 
 void test_seek_is_dropped_when_the_pin_becomes_a_strip(void) {

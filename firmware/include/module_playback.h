@@ -86,9 +86,6 @@ void modulePlaybackSetPinPower(uint8_t pin, bool on);
 // frame task 每轮调用：推进时间轴，到点发 STEP。`dt_ms` 是墙钟增量。
 void modulePlaybackTick(uint32_t dt_ms);
 
-// 读取某引脚的当前步（测试与调试用）。
-uint8_t modulePlaybackStep(uint8_t pin);
-
 #ifdef __cplusplus
 }
 #endif

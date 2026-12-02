@@ -223,7 +223,13 @@ void modulePlaybackTick(uint32_t dt_ms) {
     }
 }
 
-uint8_t modulePlaybackStep(uint8_t pin) {
+#ifndef ARDUINO
+// Native-only test hook. Not declared in the public header on purpose: the
+// step index is internal bookkeeping, and giving production code a getter for
+// it invites coupling to "which step are we on" instead of to the STEP frames
+// actually emitted. Tests that care about timing read the wire, not the state.
+uint8_t modulePlaybackTestStep(uint8_t pin) {
     if (pin >= MODULE_LINK_PIN_COUNT) return 0;
     return sState[pin].tl.step_index;
 }
+#endif
