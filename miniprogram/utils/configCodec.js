@@ -23,13 +23,27 @@
 'use strict'
 
 const { crc16Ccitt } = require('./frameParser')
-const { EFF, EFFECT_PARAMS, ERR, LIMITS, FRAME } = require('./protocol_gen')
+const { EFF, EFFECT_PARAMS, ERR, LIMITS, FRAME, EFF_SEG, LED_EFF_SEG } = require('./protocol_gen')
 
 const CONFIG_VERSION = 2
 const CONFIG_MAGIC_LE = 0x434c5442 // "BTLC" 小端
 const CONFIG_BLOB_OVERHEAD = 10 // magic4 + 版本1 + flags1 + body_len2 + crc2
 const CONFIG_BODY_MAX = FRAME.lenMax - CONFIG_BLOB_OVERHEAD // 固件 CONFIG_BODY_MAX
 const PIN_COUNT = LIMITS.pinCount // 8
+
+// 外设类型（预设跨类型校验用，ADR-0039 §5 / #48）。
+// 灯带与模块的效果 ID 分段互不重叠，所以"把灯带预设套到模块通道"能当场判出来，
+// 而不是静默跑出另一个效果。
+const TARGET_STRIP = 'strip'
+const TARGET_MODULE = 'module'
+
+// 某效果 ID 属于哪个外设类型；不在任何段内返回 null。
+function effectTargetOf(effectId) {
+  const id = Number(effectId)
+  if (Number.isInteger(id) && id >= EFF_SEG.min && id <= EFF_SEG.max) return TARGET_STRIP
+  if (Number.isInteger(id) && id >= LED_EFF_SEG.min && id <= LED_EFF_SEG.max) return TARGET_MODULE
+  return null
+}
 
 // 引脚类型（ADR-0039）：灯带渲染灯珠，模块线把配置转发给子 MCU。
 // 与固件 config.h 的 CONFIG_PIN_* 同值；wire 上是每引脚块的首字节。
@@ -491,11 +505,38 @@ function applyPreset(scope, target, payload, opts) {
 
 // 预设载荷校验：返回 null 表示合法，否则 { code, message }。
 // 复用 validateConfig（拼探针配置），所以规则与落盘/下发完全一致。
-function validatePresetPayload(scope, payload) {
+//
+// `opts.target`（#48）声明套用的目标外设类型（'strip' / 'module'），缺省按
+// 'strip'：老调用方与灯带页面不用改。声明 'module' 时不再走 validateConfig
+// （那套规则只认识灯带效果表），改为检查"载荷里出现的每个效果 ID 都属于模块段"。
+//
+// 为什么必须在套用前查，而不能再依赖 encode 时的"未知灯效"：
+//   - 错误码虽然都是 0x04，但"未知灯效"对用户毫无指引；
+//   - 更关键的是方向性——灯带预设套到模块通道，旧路径会因为模块效果 ID
+//     不在灯带表里而报错；反过来把灯带效果套到模块通道，模块解码器会拒，
+//     但小程序侧到那一刻已经把 UI 改成"看起来成功了"。当场判段位才是对的。
+function validatePresetPayload(scope, payload, opts) {
   const p = payload || {}
+  const target = (opts && opts.target) === TARGET_MODULE ? TARGET_MODULE : TARGET_STRIP
+
+  if (target === TARGET_MODULE) return validateModulePresetPayload(scope, p)
+
   const probe = (pins) => validateConfig({ version: CONFIG_VERSION, pins })
   const group = (steps) => [{ pin: 0, groups: [{ name: '', ledStart: 0, ledEnd: 0, steps }] }]
   const step = (s) => group([{ name: '', duration: s.duration, transition: s.transition, loopMode: s.loopMode, layers: s.layers }])
+
+  const stripCheck = (err) => {
+    if (err) return err
+    return null
+  }
+
+  // 段位检查先于结构校验：validateConfig 对模块效果 ID 只会说"未知灯效"，
+  // 那是**顺着**错误方向的说法（用户会以为是固件不认识这个效果），而真正
+  // 的原因是这份预设属于另一种外设。当场说清楚比事后排查划算（#48）。
+  const foreign = firstForeignEffect(collectEffectIds(p), TARGET_STRIP)
+  if (foreign !== null) {
+    return { code: ERR.INVALID_PARAMETER, message: `这份预设是外设模块的效果（0x${foreign.toString(16)}），不能套到灯带` }
+  }
 
   switch (scope) {
     case 'device': {
@@ -508,26 +549,80 @@ function validatePresetPayload(scope, payload) {
         power: e && e.power !== false,
         groups: (e && Array.isArray(e.groups) ? e.groups : []).map((g) => Object.assign({}, g, { name: g.name || '' })),
       }))
-      return probe(pins)
+      return stripCheck(probe(pins))
     }
     case 'pin': {
       if (!Array.isArray(p.groups)) return { code: ERR.INVALID_PARAMETER, message: '引脚预设缺少灯组列表' }
-      return probe([{ pin: 0, power: p.power !== false, groups: p.groups }])
+      return stripCheck(probe([{ pin: 0, power: p.power !== false, groups: p.groups }]))
     }
     case 'group': {
       if (!Array.isArray(p.steps)) return { code: ERR.INVALID_PARAMETER, message: '灯组预设缺少阶段列表' }
-      return probe(group(p.steps))
+      return stripCheck(probe(group(p.steps)))
     }
     case 'step': {
       if (p.duration === undefined) return { code: ERR.INVALID_PARAMETER, message: '阶段预设缺少时长' }
-      return probe(step(p))
+      return stripCheck(probe(step(p)))
     }
     case 'effect': {
       if (!p.effect) return { code: ERR.INVALID_PARAMETER, message: '灯效预设缺少灯效' }
-      return probe(step({ duration: 1, transition: 0, loopMode: 0, layers: [{ slot: 0, effect: p.effect, params: p.params || {} }] }))
+      return stripCheck(probe(step({ duration: 1, transition: 0, loopMode: 0, layers: [{ slot: 0, effect: p.effect, params: p.params || {} }] })))
     }
     default:
       return { code: ERR.INVALID_PARAMETER, message: '未知预设级别' }
+  }
+}
+
+// 收集载荷里出现过的全部效果 ID（任意层级、任意形状）。预设载荷是 JSON 片段，
+// 结构随 scope 不同，所以按"键名是 effect / 值是整数"来扫，而不是逐层写死
+// 路径——新增字段时不会漏。
+function collectEffectIds(node, out) {
+  const acc = out || []
+  if (!node || typeof node !== 'object') return acc
+  if (Array.isArray(node)) {
+    for (const item of node) collectEffectIds(item, acc)
+    return acc
+  }
+  if (Number.isInteger(node.effect)) acc.push(node.effect)
+  for (const key of Object.keys(node)) {
+    const v = node[key]
+    if (v && typeof v === 'object') collectEffectIds(v, acc)
+  }
+  return acc
+}
+
+// 返回第一个不属于 `target` 段的效果 ID；都在段内返回 null。
+function firstForeignEffect(ids, target) {
+  for (const id of ids) {
+    const owner = effectTargetOf(id)
+    if (owner !== null && owner !== target) return id
+  }
+  return null
+}
+
+// 模块预设在最小形状上的校验（#48）。模块通道的配置不在设备配置 blob 里，
+// 所以这里只查"是不是模块效果"，参数语义交给 moduleCodec / 固件。
+function validateModulePresetPayload(scope, p) {
+  const bad = firstForeignEffect(collectEffectIds(p), TARGET_MODULE)
+  if (bad !== null) {
+    return { code: ERR.INVALID_PARAMETER, message: `这份预设是灯带的效果（0x${bad.toString(16)}），不能套到外设模块` }
+  }
+  switch (scope) {
+    case 'device':
+      if (!Array.isArray(p.pins)) return { code: ERR.INVALID_PARAMETER, message: '整机预设缺少引脚列表' }
+      return null
+    case 'pin':
+      if (!Array.isArray(p.groups) && !p.module) {
+        return { code: ERR.INVALID_PARAMETER, message: '引脚预设缺少灯组或模块配置' }
+      }
+      return null
+    case 'effect':
+      if (!p.effect) return { code: ERR.INVALID_PARAMETER, message: '灯效预设缺少灯效' }
+      return effectTargetOf(p.effect) === TARGET_MODULE
+        ? null
+        : { code: ERR.INVALID_PARAMETER, message: '这不是外设模块的效果' }
+    default:
+      // group / step 是灯带编排独有的层级，模块没有对应物。
+      return { code: ERR.INVALID_PARAMETER, message: '该级别的预设不适用于外设模块' }
   }
 }
 
@@ -536,8 +631,11 @@ module.exports = {
   CONFIG_MAGIC_LE,
   CONFIG_BLOB_OVERHEAD,
   PIN_TYPE,
+  TARGET_STRIP,
+  TARGET_MODULE,
   PRESET_SCOPES,
   effectName,
+  effectTargetOf,
   clampInt,
   validateConfig,
   encodeConfigBlob,
