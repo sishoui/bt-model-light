@@ -3,14 +3,14 @@
 // Project: sishoui/bt-model-light
 //
 // protocol_version 1.3 (released 2026-12-02)
-// firmware_version 0.4 (released 2026-11-27)
+// firmware_version 0.5 (released 2026-12-02)
 // app_version     0.5 (released 2026-11-27)
 
 'use strict'
 
 /* ---- versions (versions.csv) ---- */
 const PROTOCOL_VERSION = { major: 1, minor: 3, string: '1.3' };
-const FIRMWARE_VERSION = { major: 0, minor: 4, string: '0.4' };
+const FIRMWARE_VERSION = { major: 0, minor: 5, string: '0.5' };
 const APP_VERSION = { major: 0, minor: 5, string: '0.5' };
 
 /* ---- frame (frame-spec.md) ---- */

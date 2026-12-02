@@ -3,7 +3,7 @@
 // Project: sishoui/bt-model-light
 //
 // protocol_version 1.3 (released 2026-12-02)
-// firmware_version 0.4 (released 2026-11-27)
+// firmware_version 0.5 (released 2026-12-02)
 // app_version     0.5 (released 2026-11-27)
 
 #ifndef BT_MODEL_LIGHT_PROTOCOL_GEN_H
@@ -21,8 +21,8 @@ extern "C" {
 #define PROTOCOL_VERSION_MINOR 3
 #define PROTOCOL_VERSION_STRING "1.3"
 #define FIRMWARE_VERSION_MAJOR 0
-#define FIRMWARE_VERSION_MINOR 4
-#define FIRMWARE_VERSION_STRING "0.4"
+#define FIRMWARE_VERSION_MINOR 5
+#define FIRMWARE_VERSION_STRING "0.5"
 #define APP_VERSION_MAJOR 0
 #define APP_VERSION_MINOR 5
 #define APP_VERSION_STRING "0.5"
