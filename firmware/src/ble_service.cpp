@@ -23,6 +23,7 @@
 #include "config_persist.h"
 #include "master_output.h"
 #include "module_config.h"
+#include "module_playback.h"
 #include "ota_service.h"
 
 // ATT MTU 23 -> 20-byte notify/write chunk (frame-spec.md). This is the
@@ -164,6 +165,15 @@ static void handle_apply(uint8_t seq) {
     }
     // Reset playback clocks so the saved effect starts from step 0.
     composition_init(sCfg, sPb);
+    // 模块引脚同时回到第 0 步（#46）：灯带从第 0 步重播，模块也得跟上，
+    // 否则"按播放"之后两边从不同的步开始，直到下一个换步点才对齐。
+    if (sCfg) {
+        for (uint8_t pin = 0; pin < PIN_COUNT; pin++) {
+            if (sCfg->pins[pin].type == CONFIG_PIN_MODULE) {
+                modulePlaybackSeekPin(pin, 0);
+            }
+        }
+    }
     notify_status(NOTIFY_STATUS_OK, CMD_APPLY, seq);
 }
 
@@ -190,6 +200,12 @@ static void handle_trigger_step(uint8_t seq, const uint8_t *payload, size_t len)
                 sPb[pin][g].step_idx = si;
                 sPb[pin][g].step_ticks = 0;
                 sPb[pin][g].dir = +1;
+            }
+            // 模块引脚没有灯组（type=module ⇒ group_count=0），上面的分支
+            // 永远进不去；它的"预览第 N 步"由时间轴对齐完成（#46）。
+            // 步号越界由 modulePlaybackSeekPin 夹到 0。
+            if (p->type == CONFIG_PIN_MODULE) {
+                modulePlaybackSeekPin(pin, si);
             }
         }
     }
@@ -433,6 +449,9 @@ class ServerCallbacks : public BLEServerCallbacks {
         }
         // Send current state so the app knows where we are.
         notify_status(NOTIFY_STATUS_STATE, (uint8_t)stateMachineState(), 0);
+        // 重连后补发整机开关/亮度给模块（#46 验收项）：模块的 STATE 是 RAM 态，
+        // 断线期间可能错过了拖动。链路队列归 frame task 独占，这里只置标志。
+        modulePlaybackRequestStateResend();
         // 连接即上报固件版本（ADR-0034）：小程序无需等到 GET_VERSION 就能
         // 显示版本号，也用它判定"该固件是否具备 OTA 能力"。
         notify_version(0);
