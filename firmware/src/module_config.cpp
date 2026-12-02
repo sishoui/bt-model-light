@@ -175,6 +175,32 @@ void moduleConfigForwardPin(uint8_t pin) {
     MC_UNLOCK();
 }
 
+bool moduleConfigGet(uint8_t pin, mc_config_t *out) {
+    uint8_t snap[MODULE_CONFIG_PAYLOAD_MAX];
+    uint8_t len;
+
+    if (pin >= MODULE_LINK_PIN_COUNT || !out) return false;
+
+    MC_LOCK();
+    len = sSlot[pin].len;
+    if (len != 0) memcpy(snap, sSlot[pin].bytes, len);
+    MC_UNLOCK();
+
+    if (len == 0) return false;
+    // 槽里的字节在写入时已通过同一个解码器，这里再解一次只为拿到结构；
+    // 解码失败说明 RAM 被外力改过，按"没有配置"处理而不是让它带着脏数据跑。
+    return mc_config_decode(snap, len, out) == MC_OK;
+}
+
+uint8_t moduleConfigGen(uint8_t pin) {
+    uint8_t gen;
+    if (pin >= MODULE_LINK_PIN_COUNT) return 0;
+    MC_LOCK();
+    gen = sGen[pin];
+    MC_UNLOCK();
+    return gen;
+}
+
 // ---------------------------------------------------------------------------
 // 落盘
 // ---------------------------------------------------------------------------

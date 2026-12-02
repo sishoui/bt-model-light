@@ -1267,3 +1267,278 @@
   line-height: 36rpx;
   font-weight: 600;
 }
+
+/* ===== 引脚类型切换（灯带 / 模块线，ADR-0039） ===== */
+.pin-type-toggle {
+  display: flex;
+  align-items: center;
+  gap: 10rpx;
+  margin-top: 10rpx;
+  margin-left: 40rpx;
+}
+
+.pin-type-toggle__label {
+  color: var(--bt-color-label-secondary);
+  font-size: 22rpx;
+  line-height: 30rpx;
+}
+
+.pin-type-toggle__options {
+  display: flex;
+  gap: 8rpx;
+}
+
+.pin-type-toggle__opt {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 70rpx;
+  height: 40rpx;
+  padding: 0 10rpx;
+  border-radius: var(--bt-radius-pill);
+  background: var(--bt-color-bg-input);
+  color: var(--bt-color-label-secondary);
+  font-size: 22rpx;
+  line-height: 1;
+  transition: background-color var(--bt-dur) var(--bt-ease-out),
+    color var(--bt-dur) var(--bt-ease-out);
+}
+
+.pin-type-toggle__opt--on {
+  background: var(--bt-color-accent);
+  color: #ffffff;
+}
+
+.pin-type-toggle__hint {
+  margin-left: 10rpx;
+  color: var(--bt-color-danger);
+  font-size: 20rpx;
+  line-height: 30rpx;
+}
+
+/* ===== 模块编辑器（模块线引脚） ===== */
+.module-editor {
+  margin: 24rpx 40rpx 0;
+}
+
+.module-editor__section {
+  margin-top: 20rpx;
+}
+
+.module-editor__section-title {
+  color: var(--bt-color-label-secondary);
+  font-size: 24rpx;
+  line-height: 32rpx;
+  font-weight: 600;
+  margin-bottom: 10rpx;
+}
+
+.module-editor__row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12rpx;
+  margin-bottom: 10rpx;
+}
+
+.module-editor__row--compact {
+  gap: 8rpx;
+}
+
+.module-editor__label {
+  flex-shrink: 0;
+  color: var(--bt-color-label-secondary);
+  font-size: 22rpx;
+  line-height: 30rpx;
+}
+
+.module-editor__slider {
+  flex: 1;
+  min-width: 180rpx;
+}
+
+.module-editor__val {
+  flex-shrink: 0;
+  min-width: 52rpx;
+  color: var(--bt-color-label);
+  font-size: 22rpx;
+  line-height: 30rpx;
+  font-weight: 600;
+}
+
+.module-editor__picker {
+  flex: 1;
+  min-width: 150rpx;
+  /* --narrow 改 width：宽度变化要渐变，不能瞬跳。 */
+  transition: width var(--bt-dur) var(--bt-ease-out);
+}
+
+.module-editor__picker--narrow {
+  width: 120rpx;
+  flex-shrink: 0;
+}
+
+.module-editor__step {
+  margin-top: 14rpx;
+  border-radius: var(--bt-radius-card);
+  background: var(--bt-color-bg-sunken);
+  box-shadow: var(--bt-shadow-card);
+  box-sizing: border-box;
+  overflow: hidden;
+}
+
+.module-editor__step-head {
+  display: flex;
+  align-items: center;
+  gap: 12rpx;
+  padding: 12rpx 16rpx;
+  border-bottom: 1rpx solid var(--bt-color-border);
+}
+
+.module-editor__step-no {
+  flex-shrink: 0;
+  width: 32rpx;
+  height: 32rpx;
+  border-radius: 50%;
+  background: var(--bt-color-bg-input);
+  color: var(--bt-color-label-secondary);
+  font-size: 20rpx;
+  line-height: 1;
+  font-weight: 600;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+/* 模块级效果选项卡：无 / 流水 / 航行灯 */
+.module-effect-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8rpx;
+}
+
+.module-effect-pill {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 70rpx;
+  height: 36rpx;
+  padding: 0 10rpx;
+  border-radius: var(--bt-radius-pill);
+  background: var(--bt-color-bg-input);
+  color: var(--bt-color-label-secondary);
+  font-size: 20rpx;
+  line-height: 1;
+  transition: background-color var(--bt-dur) var(--bt-ease-out),
+    color var(--bt-dur) var(--bt-ease-out),
+    opacity var(--bt-dur) var(--bt-ease-out);
+}
+
+.module-effect-pill--on {
+  background: var(--bt-color-accent);
+  color: #ffffff;
+}
+
+.module-effect-pill--dim {
+  opacity: 0.5;
+}
+
+/* 模块级效果已接管：全行提示 */
+.module-editor__taken-hint {
+  color: var(--bt-color-warning);
+  font-size: 18rpx;
+  line-height: 24rpx;
+  margin-top: 4rpx;
+}
+
+/* 内联提示（通道级）：被模块级效果接管 */
+.module-editor__taken-hint--inline {
+  margin-left: 10rpx;
+  font-size: 16rpx;
+  line-height: 22rpx;
+}
+
+/* 模块级参数 / 通道参数行 */
+.module-editor__param-row {
+  display: flex;
+  align-items: center;
+  gap: 10rpx;
+  margin: 6rpx 0;
+}
+
+.module-editor__param-label {
+  flex-shrink: 0;
+  width: 120rpx;
+  color: var(--bt-color-label-secondary);
+  font-size: 22rpx;
+  line-height: 30rpx;
+}
+
+.module-editor__param-val {
+  flex-shrink: 0;
+  min-width: 44rpx;
+  color: var(--bt-color-accent);
+  font-size: 22rpx;
+  line-height: 30rpx;
+  font-weight: 600;
+}
+
+/* 通道卡：模块级效果接管时置灰 */
+.module-editor__channel {
+  padding: 8rpx 12rpx;
+  border-bottom: 1rpx solid var(--bt-color-border);
+  /* --taken 会改 opacity：基类带过渡，否则接管瞬间整卡"啪"地变灰。 */
+  transition: opacity var(--bt-dur) var(--bt-ease-out);
+}
+
+.module-editor__channel--taken {
+  opacity: 0.55;
+}
+
+.module-editor__channel-head {
+  display: flex;
+  align-items: center;
+  gap: 10rpx;
+}
+
+.module-editor__channel-no {
+  flex-shrink: 0;
+  width: 28rpx;
+  color: var(--bt-color-label-tertiary);
+  font-size: 18rpx;
+  line-height: 1;
+  font-weight: 600;
+}
+
+.channel-effect-pills {
+  flex: 1;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6rpx;
+}
+
+.channel-effect-pill {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 64rpx;
+  height: 32rpx;
+  padding: 0 8rpx;
+  border-radius: var(--bt-radius-pill);
+  background: var(--bt-color-bg-input);
+  color: var(--bt-color-label-secondary);
+  font-size: 18rpx;
+  line-height: 1;
+  transition: background-color var(--bt-dur) var(--bt-ease-out),
+    color var(--bt-dur) var(--bt-ease-out),
+    opacity var(--bt-dur) var(--bt-ease-out);
+}
+
+.channel-effect-pill--on {
+  background: var(--bt-color-accent);
+  color: #ffffff;
+}
+
+.channel-effect-pill--dim {
+  opacity: 0.5;
+}

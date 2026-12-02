@@ -415,8 +415,8 @@ void test_config_worst_case_matches_spec_size(void) {
         }
     }
     n = mc_config_encode(&c, buf);
-    TEST_ASSERT_EQUAL_UINT16(194, n);
-    TEST_ASSERT_EQUAL_UINT16(199, mc_frame_size((mc_u8)n));
+    TEST_ASSERT_EQUAL_UINT16(199, n);
+    TEST_ASSERT_EQUAL_UINT16(204, mc_frame_size((mc_u8)n));
 }
 
 void test_step_parser_shared_by_config_and_step(void) {
@@ -472,11 +472,12 @@ void test_step_decode_rejects_unknown_effect(void) {
     memset(buf, 0, sizeof(buf));
     buf[0] = 5;            // duration_s = 5
     buf[2] = 0;            // fade
-    buf[3] = 0;            // no module effect
-    buf[4] = 0;            // module_param_len = 0
-    buf[5] = 0x01;         // effect id from the strip segment
-    buf[6] = 5;            // claim a plausible param length
-    n = 12;                // 5 header + 2 slot + 5 params, so the id is the failure
+    buf[3] = 0;            // loop_mode = once
+    buf[4] = 0;            // no module effect
+    buf[5] = 0;            // module_param_len = 0
+    buf[6] = 0x01;         // effect id from the strip segment
+    buf[7] = 5;            // claim a plausible param length
+    n = 13;                // 6 header + 2 slot + 5 params, so the id is the failure
     TEST_ASSERT_EQUAL(MC_ERR_PARAM, mc_step_decode(buf, n, 1, &out, &consumed));
 }
 
@@ -487,9 +488,9 @@ void test_step_decode_rejects_wrong_param_len(void) {
 
     memset(buf, 0, sizeof(buf));
     buf[0] = 5;
-    buf[5] = LED_EFF_BREATH;
-    buf[6] = 1;            // BREATH is 5 bytes, not 1
-    TEST_ASSERT_EQUAL(MC_ERR_PARAM, mc_step_decode(buf, 8, 1, &out, &consumed));
+    buf[6] = LED_EFF_BREATH;
+    buf[7] = 1;            // BREATH is 5 bytes, not 1
+    TEST_ASSERT_EQUAL(MC_ERR_PARAM, mc_step_decode(buf, 9, 1, &out, &consumed));
 }
 
 void test_step_decode_rejects_module_effect_in_channel_slot(void) {
@@ -499,9 +500,9 @@ void test_step_decode_rejects_module_effect_in_channel_slot(void) {
 
     memset(buf, 0, sizeof(buf));
     buf[0] = 5;
-    buf[5] = LED_EFF_CHASE;   // module scope
-    buf[6] = 5;
-    TEST_ASSERT_EQUAL(MC_ERR_PARAM, mc_step_decode(buf, 12, 1, &out, &consumed));
+    buf[6] = LED_EFF_CHASE;   // module scope
+    buf[7] = 5;
+    TEST_ASSERT_EQUAL(MC_ERR_PARAM, mc_step_decode(buf, 13, 1, &out, &consumed));
 }
 
 void test_step_decode_rejects_channel_effect_as_module_effect(void) {
@@ -511,9 +512,36 @@ void test_step_decode_rejects_channel_effect_as_module_effect(void) {
 
     memset(buf, 0, sizeof(buf));
     buf[0] = 5;
-    buf[3] = LED_EFF_SOLID;   // channel scope cannot take over the module
-    buf[4] = 1;
-    TEST_ASSERT_EQUAL(MC_ERR_PARAM, mc_step_decode(buf, 14, 1, &out, &consumed));
+    buf[4] = LED_EFF_SOLID;   // channel scope cannot take over the module
+    buf[5] = 1;
+    TEST_ASSERT_EQUAL(MC_ERR_PARAM, mc_step_decode(buf, 15, 1, &out, &consumed));
+}
+
+void test_step_decode_rejects_loop_mode_out_of_range(void) {
+    mc_step_t out;
+    mc_u8 buf[32];
+    mc_u16 consumed;
+
+    memset(buf, 0, sizeof(buf));
+    buf[0] = 5;            // duration_s
+    buf[3] = 3;            // loop_mode: only 0/1/2 exist
+    TEST_ASSERT_EQUAL(MC_ERR_PARAM, mc_step_decode(buf, 6, 1, &out, &consumed));
+}
+
+void test_step_loop_mode_survives_the_wire(void) {
+    mc_step_t out;
+    mc_u8 buf[32];
+    mc_u16 n;
+    mc_u16 consumed;
+
+    memset(buf, 0, sizeof(buf));
+    buf[0] = 5;            // duration_s
+    buf[2] = 4;            // fade
+    buf[3] = MC_LOOP_PINGPONG;
+    // One channel slot, effect id 0 = off this step, no params.
+    n = 8;
+    TEST_ASSERT_EQUAL(MC_OK, mc_step_decode(buf, n, 1, &out, &consumed));
+    TEST_ASSERT_EQUAL_UINT8(MC_LOOP_PINGPONG, out.loop_mode);
 }
 
 void test_step_decode_rejects_params_on_none(void) {
@@ -1557,12 +1585,12 @@ void test_end_to_end_config_frame_roundtrip_through_wire(void) {
     }
 
     plen = mc_config_encode(&in, payload);
-    // 4 + 5 * (5 header + 4 * (2 + 5 BREATH params)) = 169. The 194-byte
+    // 4 + 5 * (6 header + 4 * (2 + 5 BREATH params)) = 174. The 199-byte
     // worst case needs a module effect on top; see
     // test_config_worst_case_matches_spec_size.
-    TEST_ASSERT_EQUAL_UINT16(169, plen);
+    TEST_ASSERT_EQUAL_UINT16(174, plen);
     flen = mc_frame_encode(frame, 0x06, MODULE_FRAME_CONFIG, payload, (mc_u8)plen);
-    TEST_ASSERT_EQUAL_UINT16(174, flen);
+    TEST_ASSERT_EQUAL_UINT16(179, flen);
 
     TEST_ASSERT_EQUAL(MC_OK,
         mc_frame_parse(frame, flen, &addr, &type, &got, &len, &consumed));
@@ -1666,6 +1694,8 @@ int main(int argc, char **argv) {
     RUN_TEST(test_step_decode_rejects_wrong_param_len);
     RUN_TEST(test_step_decode_rejects_module_effect_in_channel_slot);
     RUN_TEST(test_step_decode_rejects_channel_effect_as_module_effect);
+    RUN_TEST(test_step_decode_rejects_loop_mode_out_of_range);
+    RUN_TEST(test_step_loop_mode_survives_the_wire);
     RUN_TEST(test_step_decode_rejects_params_on_none);
     RUN_TEST(test_step_decode_rejects_module_params_on_none);
     RUN_TEST(test_step_decode_truncated_is_incomplete);

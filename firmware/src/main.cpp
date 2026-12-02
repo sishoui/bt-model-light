@@ -53,6 +53,7 @@
 #include "module_config.h"
 #include "module_config_persist.h"
 #include "module_link.h"
+#include "module_playback.h"
 #include "ota_service.h"
 #include "state_machine.h"
 #include "watchdog.h"
@@ -96,12 +97,23 @@ static void syncPinOwnership(void) {
     uint8_t mask = modulePinMaskOf(&sConfig);
     if (mask == sOwnedMask) return;
     uint8_t appeared = (uint8_t)(mask & ~sOwnedMask);
+    uint8_t removed = (uint8_t)(sOwnedMask & ~mask);
     sOwnedMask = mask;
     ledSetEnabledMask((uint8_t)~mask);
     moduleLinkSetPinMask(mask);
+
+    // 时间轴跟随引脚归属（#46）：易主的引脚必须停表，新上线的从第 0 步起步。
+    // 先处理移除再处理新增——同一个引脚不可能同时出现在两边，但顺序固定
+    // 可以避免将来改动时出现"先启后停"的意外。
+    for (uint8_t pin = 0; pin < PIN_COUNT; pin++) {
+        if (removed & (uint8_t)(1u << pin)) modulePlaybackPinRemoved(pin);
+    }
     if (appeared) {
         for (uint8_t pin = 0; pin < PIN_COUNT; pin++) {
             if (appeared & (uint8_t)(1u << pin)) moduleConfigForwardPin(pin);
+        }
+        for (uint8_t pin = 0; pin < PIN_COUNT; pin++) {
+            if (appeared & (uint8_t)(1u << pin)) modulePlaybackPinAppeared(pin);
         }
         moduleLinkSendState(masterGetPower() ? 1 : 0, masterGetBrightness());
     }
@@ -109,6 +121,8 @@ static void syncPinOwnership(void) {
 
 // 整机开关/亮度变更 -> 向模块引脚发 STATE（规格 §6）。
 // 只在值变化时发：拖亮度条时每轮最多一帧，切步时不会被无谓的 STATE 挤掉。
+// 只发 STATE、不重发 CONFIG —— 滑块连续拖动时重发 204 B 的整份配置会让
+// 手感明显发涩（module-frame-spec §6 的带宽账）。
 static void forwardMasterState(void) {
     static bool sLastPower = MASTER_POWER_DEFAULT;
     static uint8_t sLastBrightness = MASTER_BRIGHTNESS_DEFAULT;
@@ -117,7 +131,7 @@ static void forwardMasterState(void) {
     if (power == sLastPower && brightness == sLastBrightness) return;
     sLastPower = power;
     sLastBrightness = brightness;
-    moduleLinkSendState(power ? 1 : 0, brightness);
+    modulePlaybackForwardState(power ? 1 : 0, brightness);
 }
 
 // ---- frame task ----------------------------------------------------------
@@ -168,8 +182,14 @@ static void frameTask(void *) {
 
         // 模块链路：整机状态变化入队，然后每轮最多发一帧（ADR-0039 §8）。
         // 二者都在帧任务里，这就是"发送在单一上下文串行"的落点。
-        // 模块配置的转发也走这里（0x0C 写入只在 BLE 回调里置位）。
+        //
+        // 换步时间轴（#46）**必须用与灯带完全相同的计量单位推进**：
+        // composition_render_all() 拿到的是 dt_ticks（已按 TICK_MS 取整），
+        // 若这里改用精确毫秒，两条时间轴会因为量化方式不同而缓慢分叉——
+        // 灯带每轮丢一点余数、模块不丢，跑 30 分钟就会看出错位。同拍的前提
+        // 是同一把尺子，不是各自更准。
         forwardMasterState();
+        modulePlaybackTick(dt_ticks * TICK_MS);
         moduleConfigPollForward();
         moduleLinkPump();
 
@@ -220,6 +240,9 @@ void setup() {
     // 模块链路（ADR-0039 §8）：装 UART1 与 TX 环形缓冲。必须在任何任务
     // 开始 pump 之前完成；引脚门控由 frameTask 的 syncPinOwnership() 推入。
     moduleLinkInit();
+    // 换步时间轴（#46）：每引脚的步骤时钟。配置由 moduleConfigPersistLoad
+    // 稍后恢复，时间轴在帧循环里按世代号自动跟上。
+    modulePlaybackInit();
     bootButtonInit();
     stateMachineInit();
     watchdogInit();
