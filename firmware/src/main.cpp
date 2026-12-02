@@ -50,9 +50,15 @@
 #include "boot_button.h"
 #include "led_driver.h"
 #include "master_output.h"
+#include "module_link.h"
 #include "ota_service.h"
 #include "state_machine.h"
 #include "watchdog.h"
+
+// module_link.h 不 include protocol_gen.h（两套生成头在 LED_SCOPE_* 上重名，
+// 见 firmware/src/module_link.cpp 顶部注释），所以引脚数的一致性在这里钉死。
+static_assert(MODULE_LINK_PIN_COUNT == PIN_COUNT,
+              "module_link pin count must match the protocol pin count");
 
 // ---- live device state ---------------------------------------------------
 
@@ -62,6 +68,49 @@ static group_playback_t sPlayback[PIN_COUNT][GROUPS_PER_PIN_MAX];
 // Tick clock: one tick = TICK_MS (10ms). The frame loop advances effect
 // phase by one tick per iteration.
 static uint32_t sTickCount = 0;
+
+// 上次推给 LED 驱动 / 模块链路的模块引脚掩码。配置由 BLE 任务整份替换，
+// 帧任务没有"配置变了"的回调，所以这里每轮从 sConfig 重算一次（8 次位操作，
+// 相对一帧 24 ms 的渲染可以忽略），变了才真正下发。
+static uint8_t sOwnedMask = 0x00;
+
+static uint8_t modulePinMaskOf(const device_config_t *c) {
+    uint8_t mask = 0;
+    for (uint8_t pin = 0; pin < PIN_COUNT; pin++) {
+        if (c->pins[pin].type == CONFIG_PIN_MODULE) mask |= (uint8_t)(1u << pin);
+    }
+    return mask;
+}
+
+// 引脚归属变了才动作：模块线引脚从 WS2812 路径摘掉（换回灯带则恢复），
+// 同时更新模块链路的门控。拆除/恢复会触发一次 show()，不能每帧做。
+//
+// 新成为模块线的引脚立即收到一帧 STATE：模块上电后要等 STATE 才知道整机
+// 开关与亮度（规格 §6/§13.3），不发就会被上一份配置的亮度或关机状态卡住。
+static void syncPinOwnership(void) {
+    uint8_t mask = modulePinMaskOf(&sConfig);
+    if (mask == sOwnedMask) return;
+    uint8_t appeared = (uint8_t)(mask & ~sOwnedMask);
+    sOwnedMask = mask;
+    ledSetEnabledMask((uint8_t)~mask);
+    moduleLinkSetPinMask(mask);
+    if (appeared) {
+        moduleLinkSendState(masterGetPower() ? 1 : 0, masterGetBrightness());
+    }
+}
+
+// 整机开关/亮度变更 -> 向模块引脚发 STATE（规格 §6）。
+// 只在值变化时发：拖亮度条时每轮最多一帧，切步时不会被无谓的 STATE 挤掉。
+static void forwardMasterState(void) {
+    static bool sLastPower = MASTER_POWER_DEFAULT;
+    static uint8_t sLastBrightness = MASTER_BRIGHTNESS_DEFAULT;
+    bool power = masterGetPower();
+    uint8_t brightness = masterGetBrightness();
+    if (power == sLastPower && brightness == sLastBrightness) return;
+    sLastPower = power;
+    sLastBrightness = brightness;
+    moduleLinkSendState(power ? 1 : 0, brightness);
+}
 
 // ---- frame task ----------------------------------------------------------
 
@@ -81,6 +130,9 @@ static void frameTask(void *) {
             if (dt_ticks == 0) dt_ticks = 1; // 至少推进 1 tick，避免 0 速
         }
         last_ms = now_ms;
+
+        // 引脚归属（ADR-0039）：配置可能在 BLE 任务里刚被整份替换。
+        syncPinOwnership();
 
         fw_state_t st = stateMachineState();
         if (st == FW_STATE_PLAYING) {
@@ -105,6 +157,11 @@ static void frameTask(void *) {
         }
         ledRefreshAll();
         sTickCount++;
+
+        // 模块链路：整机状态变化入队，然后每轮最多发一帧（ADR-0039 §8）。
+        // 二者都在帧任务里，这就是"发送在单一上下文串行"的落点。
+        forwardMasterState();
+        moduleLinkPump();
 
         // 配置落盘轮询（ADR-0030）：WRITE_CONFIG 只改 RAM，flash 写在这里按
         // 尾部防抖执行，命令路径（含紧随其后的 APPLY）不再等落盘。
@@ -146,6 +203,9 @@ static void bootButtonTask(void *) {
 
 void setup() {
     ledInit();
+    // 模块链路（ADR-0039 §8）：装 UART1 与 TX 环形缓冲。必须在任何任务
+    // 开始 pump 之前完成；引脚门控由 frameTask 的 syncPinOwnership() 推入。
+    moduleLinkInit();
     bootButtonInit();
     stateMachineInit();
     watchdogInit();

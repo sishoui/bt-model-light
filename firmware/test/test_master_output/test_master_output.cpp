@@ -22,6 +22,7 @@ bool ledTestGetPixel(uint8_t pin, uint16_t idx, Rgb *out);
 extern "C" void setUp(void) {
     masterResetDefaults();
     ledTestReset();
+    ledSetEnabledMask(0xFF);   // 每个用例默认全部引脚都当灯带（ADR-0039）
 }
 extern "C" void tearDown(void) {}
 
@@ -129,6 +130,43 @@ static void test_out_of_range_pixel_is_ignored(void) {
     TEST_ASSERT_FALSE(ledTestGetPixel(0, LEDS_PER_PIN_MAX, &out));
 }
 
+// ---- 引脚归属（ADR-0039） --------------------------------------------------
+//
+// A module pin is a UART TX line: whatever the renderer writes there would be
+// flushed as WS2812 timing on the next refresh, so the strip path must ignore
+// it entirely. The mask lives in the LED driver, next to the pixel buffers it
+// gates, and every renderer goes through ledSetPixel().
+
+static void test_disabled_pin_is_skipped(void) {
+    ledSetEnabledMask(0xFF);
+    ledSetPinEnabled(0, false);
+    ledSetPixel(0, 0, rgb(255, 255, 255));
+    ledSetPixel(1, 0, rgb(255, 255, 255));
+
+    Rgb out = {0, 0, 0};
+    TEST_ASSERT_FALSE(ledTestGetPixel(0, 0, &out));
+    TEST_ASSERT_TRUE(ledTestGetPixel(1, 0, &out));
+}
+
+static void test_enabled_mask_roundtrip(void) {
+    ledSetEnabledMask(0x0F);
+    TEST_ASSERT_EQUAL_HEX8(0x0F, ledGetEnabledMask());
+
+    ledSetPinEnabled(0, true);   // already enabled: no change
+    TEST_ASSERT_EQUAL_HEX8(0x0F, ledGetEnabledMask());
+
+    ledSetPinEnabled(4, true);
+    TEST_ASSERT_EQUAL_HEX8(0x1F, ledGetEnabledMask());
+
+    ledSetPinEnabled(4, false);
+    TEST_ASSERT_EQUAL_HEX8(0x0F, ledGetEnabledMask());
+
+    ledSetPinEnabled(PIN_COUNT, false);  // out of range: ignored
+    TEST_ASSERT_EQUAL_HEX8(0x0F, ledGetEnabledMask());
+
+    ledSetEnabledMask(0xFF);     // restore for the other suites' assumptions
+}
+
 int main(int, char **) {
     UNITY_BEGIN();
     RUN_TEST(test_default_is_unscaled);
@@ -141,5 +179,7 @@ int main(int, char **) {
     RUN_TEST(test_power_on_restores_render);
     RUN_TEST(test_reset_defaults_restores_on_and_full);
     RUN_TEST(test_out_of_range_pixel_is_ignored);
+    RUN_TEST(test_disabled_pin_is_skipped);
+    RUN_TEST(test_enabled_mask_roundtrip);
     return UNITY_END();
 }

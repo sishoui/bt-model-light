@@ -61,3 +61,17 @@ void ledRefreshAll();
 
 // Fill an entire pin with a color.
 void ledFill(uint8_t pin, Rgb color);
+
+// ---- pin enable mask (ADR-0039) -----------------------------------------
+//
+// A pin whose type is 外设模块线 is physically a UART TX line, not a WS2812
+// data line. Driving RMT timing on it would put WS2812 bit patterns onto the
+// module link and corrupt every frame, so disabled pins are ignored by both
+// ledSetPixel() and ledRefreshAll(). On the Arduino build disabling also
+// frees the pin from the RMT driver so the module link can route UART1 to it.
+//
+// Reset state is "all pins enabled": nothing changes until a config with a
+// module pin is applied.
+void ledSetPinEnabled(uint8_t pin, bool enabled);
+void ledSetEnabledMask(uint8_t mask);
+uint8_t ledGetEnabledMask(void);
