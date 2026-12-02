@@ -35,6 +35,9 @@ typedef struct {
     // BLE 回调登记的"请把这一脚对齐到这一步"，由帧任务兑现。
     bool              seek_pending;
     uint8_t           seek_step;
+    // 该引脚是否被单独关掉（模块输出开关）。关掉时时间轴停表，模块保留
+    // 最后一帧（全通道熄灭），不再收 STEP。
+    bool              powered;
 } module_pin_state_t;
 
 // 初始化（清零每引脚状态）。
@@ -67,6 +70,18 @@ void modulePlaybackRequestSeek(uint8_t pin, uint8_t step);
 // 待发位负责）。
 void modulePlaybackPinAppeared(uint8_t pin);
 void modulePlaybackPinRemoved(uint8_t pin);
+
+// 单引脚的模块输出开关（对应小程序的 `pin.power`，与灯带同一语义）。
+//
+// 灯带侧"关机"是靠编码时 `group_count = 0` 表达的（ADR-0028）；模块引脚的
+// `group_count` 恒为 0，那个编码通道用不上，所以必须走这里：关 = 发一帧
+// 全通道熄灭的 STEP 并停表，开 = 回到第 0 步重新开始。
+//
+// 不能复用 STATE 帧：STATE 的 power 是**整机**开关（ADR-0032），拿它表达
+// 单引脚关机会连带关掉其它模块引脚。
+//
+// 只在帧任务里调用（provider 传该引脚当前的 power）。
+void modulePlaybackSetPinPower(uint8_t pin, bool on);
 
 // frame task 每轮调用：推进时间轴，到点发 STEP。`dt_ms` 是墙钟增量。
 void modulePlaybackTick(uint32_t dt_ms);

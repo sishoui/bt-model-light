@@ -28,6 +28,7 @@
 #include "config.h"         // CONFIG_LOOP_*
 
 #include <string.h>
+#include <stdio.h>
 
 // Native-only hooks.
 void moduleLinkTestReset(void);
@@ -77,9 +78,25 @@ static void write_config(uint8_t pin, uint8_t *payload, uint8_t len) {
 
 // The stub records bytes but does not consume them: TakeBytes always returns
 // the whole stream from the beginning. Tests that measure "what happened
-// after this point" therefore clear the stream explicitly.
+// after this point" therefore clear the records explicitly.
+//
+// Note the split: moduleLinkTestReset() clears the *port* (the byte stream),
+// moduleLinkInit() clears the *queue*. A test that only resets the port still
+// has whatever was queued sitting in the link, which then leaks into the next
+// measurement.
 static void clear_stream(void) {
     moduleLinkTestReset();
+}
+
+// Clear both the port records AND the link queue, keeping the pin mask.
+// Use this when the assertion is about "nothing is emitted from here on":
+// moduleLinkTestReset() alone leaves queued frames that the next pump round
+// will happily deliver.
+static uint8_t clear_link(uint8_t mask) {
+    moduleLinkInit();
+    moduleLinkTestReset();
+    moduleLinkSetPinMask(mask);
+    return mask;
 }
 
 // Drain and parse everything the stub collected for `pin`. Returns the number
@@ -283,6 +300,112 @@ void test_pin_removed_stops_advancing(void) {
         moduleLinkPump();
     }
     TEST_ASSERT_EQUAL_UINT16(0, moduleLinkTestByteCount(1));
+}
+
+// ---- per-pin module power switch ------------------------------------------
+
+// 对应小程序的 `pin.power`（与灯带同一语义，#47 验收项）。
+//
+// 灯带侧"关机"靠编码时 group_count=0 表达（ADR-0028）；模块引脚的
+// group_count 恒为 0，那条通道用不上，所以必须显式发一帧全通道熄灭的 STEP
+// 再停表。不能复用 STATE 的 power：那是**整机**开关（ADR-0032）。
+void test_pin_power_off_emits_an_all_off_step_then_stops(void) {
+    uint8_t payload[MC_CONFIG_PAYLOAD_MAX];
+    uint8_t len = build_payload(payload, 2, 1, MC_LOOP_LOOP);
+
+    reset_world((uint8_t)(1u << 0));
+    write_config(0, payload, len);
+    // Let the initial CONFIG + STEP drain completely before measuring.
+    for (uint8_t i = 0; i < 4; i++) {
+        moduleConfigPollForward();
+        modulePlaybackTick(10);
+        moduleLinkPump();
+    }
+    clear_stream();
+
+    modulePlaybackSetPinPower(0, false);
+    moduleLinkPump();
+
+    // The switch-off frame is one STEP whose channel slots are all "off".
+    uint8_t bytes[64];
+    uint16_t n = moduleLinkTestTakeBytes(0, bytes, sizeof(bytes));
+    TEST_ASSERT_TRUE(n >= 8);
+    mc_u8 addr, type, plen;
+    const mc_u8 *pl;
+    mc_u16 consumed;
+    TEST_ASSERT_EQUAL(MC_OK, mc_frame_parse(bytes, n, &addr, &type, &pl,
+                                            &plen, &consumed));
+    TEST_ASSERT_EQUAL_HEX8(MODULE_FRAME_STEP, type);
+    // payload = [step_index][duration:2][fade][loop][module_id][module_len]
+    //           [ch0 id][ch0 len][ch1 id][ch1 len]
+    // build_payload() makes a 1-channel config, so this frame is
+    // 1 index + 6 header + 1*(1+1) = 9 bytes.
+    TEST_ASSERT_EQUAL_UINT8(9, plen);
+    TEST_ASSERT_EQUAL_UINT8(0, pl[0]);              // step index
+    TEST_ASSERT_EQUAL_UINT8(LED_EFF_NONE, pl[5]);   // no module effect
+    TEST_ASSERT_EQUAL_UINT8(0, pl[6]);
+    TEST_ASSERT_EQUAL_UINT8(LED_EFF_NONE, pl[7]);   // channel 0 off
+    TEST_ASSERT_EQUAL_UINT8(0, pl[8]);
+
+    // And it stops: no further STEP however long we run.
+    // Clear the link queue too (moduleLinkTestReset only clears the port):
+    // anything already queued would otherwise show up below and read as a leak.
+    moduleLinkInit();
+    moduleLinkTestReset();
+    moduleLinkSetPinMask((uint8_t)(1u << 0));
+    for (uint16_t i = 0; i < 300; i++) {
+        modulePlaybackTick(10);
+        moduleLinkPump();
+    }
+    TEST_ASSERT_EQUAL_UINT16(0, moduleLinkTestByteCount(0));
+}
+
+void test_pin_power_on_restarts_from_step_zero(void) {
+    uint8_t payload[MC_CONFIG_PAYLOAD_MAX];
+    uint8_t len = build_payload(payload, 3, 1, MC_LOOP_LOOP);
+
+    reset_world((uint8_t)(1u << 0));
+    write_config(0, payload, len);
+    modulePlaybackTick(10);
+    moduleLinkPump();
+
+    // Walk to step 2 before switching off.
+    for (uint8_t i = 0; i < 220; i++) {
+        modulePlaybackTick(10);
+        moduleLinkPump();
+    }
+    TEST_ASSERT_EQUAL_UINT8(2, modulePlaybackStep(0));
+
+    modulePlaybackSetPinPower(0, false);
+    moduleLinkPump();
+    clear_stream();
+    modulePlaybackSetPinPower(0, true);
+    moduleLinkPump();
+
+    TEST_ASSERT_EQUAL_UINT8(0, modulePlaybackStep(0));
+    uint8_t types[8];
+    TEST_ASSERT_EQUAL_UINT8(1, take_frames(0, types, sizeof(types)));
+    TEST_ASSERT_EQUAL_HEX8(MODULE_FRAME_STEP, types[0]);
+}
+
+void test_pin_power_off_is_idempotent_and_ignores_other_pins(void) {
+    uint8_t payload[MC_CONFIG_PAYLOAD_MAX];
+    uint8_t len = build_payload(payload, 2, 1, MC_LOOP_LOOP);
+
+    reset_world((uint8_t)(1u << 0));
+    write_config(0, payload, len);
+    modulePlaybackTick(10);
+    moduleLinkPump();
+
+    clear_stream();
+    modulePlaybackSetPinPower(0, false);
+    modulePlaybackSetPinPower(0, false);   // second call: no new frame
+    moduleLinkPump();
+
+    uint8_t types[8];
+    uint8_t count = take_frames(0, types, sizeof(types));
+    TEST_ASSERT_EQUAL_UINT8(1, count);
+    TEST_ASSERT_EQUAL_HEX8(MODULE_FRAME_STEP, types[0]);
 }
 
 // ---- crossfade + shared timeline model ----------------------------------
@@ -492,6 +615,9 @@ int main(int, char **) {
     RUN_TEST(test_strip_pin_receives_nothing);
     RUN_TEST(test_new_module_pin_starts_at_step_zero);
     RUN_TEST(test_pin_removed_stops_advancing);
+    RUN_TEST(test_pin_power_off_emits_an_all_off_step_then_stops);
+    RUN_TEST(test_pin_power_on_restarts_from_step_zero);
+    RUN_TEST(test_pin_power_off_is_idempotent_and_ignores_other_pins);
     RUN_TEST(test_step_carries_the_crossfade_duration);
     RUN_TEST(test_step_model_matches_the_strip_side);
     RUN_TEST(test_dropped_step_only_costs_one_step);

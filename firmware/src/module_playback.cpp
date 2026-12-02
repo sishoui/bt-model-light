@@ -77,7 +77,62 @@ void modulePlaybackInit(void) {
     sResendState = false;
     for (uint8_t pin = 0; pin < MODULE_LINK_PIN_COUNT; pin++) {
         moduleTimelineReset(&sState[pin].tl);
+        sState[pin].powered = true;
     }
+}
+
+// 发一帧"全通道熄灭"的 STEP。effect_id = 0 表示该通道本步熄灭
+// （module-frame-spec §4.1），所以不需要新增帧类型。
+static void send_all_off_step(uint8_t pin, const mc_config_t *cfg) {
+    mc_u8 payload[STEP_PAYLOAD_MAX];
+    mc_u16 pos;
+
+    payload[0] = 0;                       // step_index：内容无关，填 0
+    pos = 1;
+    payload[pos++] = 0;                   // duration_s 低：占位，模块不靠它推进
+    payload[pos++] = 0;
+    payload[pos++] = 0;                   // fade：0 = 立即生效
+    payload[pos++] = (mc_u8)MC_LOOP_LOOP; // 循环模式（占位，模块不推进步号）
+    payload[pos++] = (mc_u8)LED_EFF_NONE; // 无模块级效果
+    payload[pos++] = 0;                   // module_param_len
+    for (mc_u8 ch = 0; ch < cfg->channel_count; ch++) {
+        payload[pos++] = (mc_u8)LED_EFF_NONE;   // 该通道熄灭
+        payload[pos++] = 0;
+    }
+    (void)moduleLinkSend(pin, MODULE_FRAME_STEP, payload, (size_t)pos);
+}
+
+void modulePlaybackSetPinPower(uint8_t pin, bool on) {
+    if (pin >= MODULE_LINK_PIN_COUNT) return;
+
+    module_pin_state_t *s = &sState[pin];
+    if (s->powered == on) return;
+    s->powered = on;
+
+    if (!is_module_pin(pin)) return;
+
+    if (on) {
+        // 重新打开：回到第 0 步（与灯带"重新打开即恢复原样"同口径，
+        // 但模块没有本地持久化，只能从表的起点重新开始）。
+        (void)refresh_config(pin);
+        if (!s->have_cfg) return;
+        moduleTimelineSeek(&s->tl, 0);
+        send_step(pin, &s->cfg, 0);
+        return;
+    }
+
+    // 关闭：先让模块真正熄灭，再停表。停表后 Tick 不再推进这一脚，
+    // 所以不会每轮重发（那会把队列占满、挤掉其它引脚的帧）。
+    //
+    // 这里直接问 module_config 要配置，不用缓存：关闭动作独立于配置动作，
+    // 缓存可能因为别的引脚写入而失效。
+    bool have = moduleConfigGet(pin, &s->cfg);
+    if (have) send_all_off_step(pin, &s->cfg);
+    // 记下取到的配置代：否则 Tick 的 refresh_config() 会认为"配置变了"而
+    // 补发一帧 STEP，把刚发的熄灭帧盖掉。
+    s->gen = moduleConfigGen(pin);
+    moduleTimelineReset(&s->tl);
+    s->have_cfg = false;   // 停表；powered=false 让 Tick 彻底跳过这一脚
 }
 
 void modulePlaybackRequestStateResend(void) {
@@ -117,6 +172,8 @@ void modulePlaybackPinAppeared(uint8_t pin) {
     moduleTimelineReset(&sState[pin].tl);
     sState[pin].have_cfg = false;
     sState[pin].seek_pending = false;
+    // 引脚归属变了，开关状态由 main 在下一轮重新推入（它从设备配置读
+    // pin.power）。这里不复位 powered：那是**硬件**开关，不该被改类型重置。
 }
 
 void modulePlaybackPinRemoved(uint8_t pin) {
@@ -131,6 +188,10 @@ void modulePlaybackTick(uint32_t dt_ms) {
     service_state_resend();
 
     for (uint8_t pin = 0; pin < MODULE_LINK_PIN_COUNT; pin++) {
+        // 单独关掉的引脚：彻底不碰（连 is_module_pin 的清理都跳过——
+        // 它的 have_cfg 已经清了，没有在途请求需要作废）。
+        if (!sState[pin].powered) continue;
+
         if (!is_module_pin(pin)) {
             // 引脚在请求之后、兑现之前被改回灯带：请求作废（不留下"回来时
             // 突然跳一步"的余味）。
