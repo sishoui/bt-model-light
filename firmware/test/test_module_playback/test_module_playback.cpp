@@ -24,6 +24,8 @@
 #include "mc_step.h"
 #include "mc_types.h"
 #include "module_protocol_gen.h"
+#include "protocol_gen.h"   // STEPS_PER_GROUP_MAX / STEP_DURATION_MAX
+#include "config.h"         // CONFIG_LOOP_*
 
 #include <string.h>
 
@@ -283,6 +285,73 @@ void test_pin_removed_stops_advancing(void) {
     TEST_ASSERT_EQUAL_UINT16(0, moduleLinkTestByteCount(1));
 }
 
+// ---- crossfade + shared timeline model ----------------------------------
+
+// module-frame-spec section 10 splits timekeeping: the host decides *when* to
+// switch, the module owns the crossfade. That only works if the STEP frame
+// carries the step's `fade` byte, so assert it survives the whole path
+// (config -> timeline -> STEP payload).
+void test_step_carries_the_crossfade_duration(void) {
+    mc_config_t cfg;
+    uint8_t payload[MC_CONFIG_PAYLOAD_MAX];
+
+    memset(&cfg, 0, sizeof(cfg));
+    cfg.channel_count = 1;
+    cfg.step_count = 2;
+    for (uint8_t i = 0; i < 2; i++) {
+        cfg.steps[i].duration_s = 1;
+        cfg.steps[i].loop_mode = MC_LOOP_LOOP;
+        cfg.steps[i].fade = (mc_u8)(i == 0 ? 0 : 50);   // 0 = hard cut, 50 = 500 ms
+        cfg.steps[i].channels[0].effect_id = LED_EFF_SOLID;
+        cfg.steps[i].channels[0].param_len = LED_EFF_SOLID_LEN;
+        cfg.steps[i].channels[0].params[0] = (mc_u8)(i + 1);
+    }
+    uint8_t len = (uint8_t)mc_config_encode(&cfg, payload);
+
+    reset_world((uint8_t)(1u << 0));
+    write_config(0, payload, len);
+    modulePlaybackTick(10);
+    moduleLinkPump();
+    clear_stream();
+
+    // Cross into step 1, whose fade is 50 (500 ms).
+    for (uint8_t i = 0; i < 110; i++) {
+        modulePlaybackTick(10);
+        moduleLinkPump();
+    }
+
+    uint8_t bytes[64];
+    uint16_t n = moduleLinkTestTakeBytes(0, bytes, sizeof(bytes));
+    mc_u8 addr, type, plen;
+    const mc_u8 *pl;
+    mc_u16 consumed;
+    TEST_ASSERT_EQUAL(MC_OK, mc_frame_parse(bytes, n, &addr, &type, &pl,
+                                            &plen, &consumed));
+    TEST_ASSERT_EQUAL_UINT8(1, pl[0]);   // step index
+    TEST_ASSERT_EQUAL_UINT8(50, pl[3]);  // fade, 10 ms units
+}
+
+// Acceptance criterion: "模块引脚的步骤时长与灯带来自同一份配置模型
+// （1–5 步、循环模式同构）". The protocol side of that is that a module step
+// row has the same duration/loop vocabulary as a strip step row, so both
+// timelines read the same shape. Assert the table limits agree and that the
+// loop mode values match the host's CONFIG_LOOP_*.
+void test_step_model_matches_the_strip_side(void) {
+    TEST_ASSERT_EQUAL(CONFIG_LOOP_ONCE, MC_LOOP_ONCE);
+    TEST_ASSERT_EQUAL(CONFIG_LOOP_LOOP, MC_LOOP_LOOP);
+    TEST_ASSERT_EQUAL(CONFIG_LOOP_PINGPONG, MC_LOOP_PINGPONG);
+    TEST_ASSERT_EQUAL(STEPS_PER_GROUP_MAX, MODULE_STEP_MAX);
+
+    // A duration the strip accepts must be accepted for a module step too.
+    mc_step_t st;
+    mc_u8 buf[32];
+    memset(&st, 0, sizeof(st));
+    st.duration_s = STEP_DURATION_MAX;
+    st.loop_mode = MC_LOOP_LOOP;
+    mc_u16 n = mc_step_encode(&st, 1, buf);
+    TEST_ASSERT_TRUE(n > 0);
+}
+
 // ---- dropped-frame recovery ---------------------------------------------
 
 // The module link is one-way with no ACK, so a dropped STEP is inevitable.
@@ -423,6 +492,8 @@ int main(int, char **) {
     RUN_TEST(test_strip_pin_receives_nothing);
     RUN_TEST(test_new_module_pin_starts_at_step_zero);
     RUN_TEST(test_pin_removed_stops_advancing);
+    RUN_TEST(test_step_carries_the_crossfade_duration);
+    RUN_TEST(test_step_model_matches_the_strip_side);
     RUN_TEST(test_dropped_step_only_costs_one_step);
     RUN_TEST(test_seek_request_is_honoured_on_the_next_tick);
     RUN_TEST(test_seek_clamps_out_of_range_step);
