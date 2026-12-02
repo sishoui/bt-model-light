@@ -41,16 +41,16 @@
 
 'use strict'
 
-const { LED_EFF, LED_EFFECT_PARAMS, ERR, LIMITS } = require('./protocol_gen')
+const { LED_EFF, LED_EFFECT_PARAMS, ERR, LIMITS, MODULE_CONFIG } = require('./protocol_gen')
 
-const MODULE_CONFIG_VERSION = 2 // #46：step 增加 loop_mode 字节后版本 1→2
-const MODULE_TYPE_LED = 0x01
-const MODULE_CHANNEL_MAX = 4 // 与 module_protocol_gen.h MODULE_CHANNEL_MAX 一致
-const MODULE_STEP_MAX = 5 // 与 module_protocol_gen.h MODULE_STEP_MAX 一致
+const MODULE_CONFIG_VERSION = MODULE_CONFIG.version // v2: step carries loop_mode after fade (issue #46)
+const MODULE_TYPE_LED = MODULE_CONFIG.typeLed
+const MODULE_CHANNEL_MAX = MODULE_CONFIG.channelMax // 与 module_protocol_gen.h MODULE_CHANNEL_MAX 一致
+const MODULE_STEP_MAX = MODULE_CONFIG.stepMax // 与 module_protocol_gen.h MODULE_STEP_MAX 一致
 const STEP_DURATION_MIN = LIMITS.stepDurationMin // 1
 const STEP_DURATION_MAX = LIMITS.stepDurationMax // 60
-const LOOP_MODE_MIN = 0
-const LOOP_MODE_MAX = 2
+const LOOP_MODE_MIN = MODULE_CONFIG.loopModes.ONCE
+const LOOP_MODE_MAX = MODULE_CONFIG.loopModes.PINGPONG
 
 // effect id → name 反向表（LED_EFF 只有 name→id）。
 const NAME_BY_ID = {}
