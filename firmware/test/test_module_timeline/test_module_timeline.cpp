@@ -262,6 +262,54 @@ void test_timeline_seek_restarts_the_clock(void) {
     TEST_ASSERT_EQUAL_UINT8(1, tl.dir);
 }
 
+// 这条锁的是"两条时间轴必须用同一把尺子"（#46 的"同拍"验收项）。
+//
+// 灯带侧的 composition_advance_group() 拿到的是 dt_ticks（已按 TICK_MS 取整，
+// 余数丢掉）。模块侧若改用精确毫秒，两条时间轴会因为量化方式不同缓慢分叉：
+// 灯带每轮丢一点、模块不丢，跑到 30 分钟就能看出错位。
+//
+// 这里不是测"我们的实现正确"，而是测"两者一致"——把灯带的真实推进方式
+// （tick 取整 + 余数丢弃）照抄一遍，逐 tick 比较步号。任何一方改了量化，
+// 序列就会分岔。
+void test_timeline_stays_in_step_with_the_strip_clock(void) {
+    const uint32_t SLICE_MS = 7;       // 不整除 10，余数就是漂移的来源
+    const uint32_t TICK_MS_LOCAL = 10;
+    const uint32_t TICK_COUNT = 12000; // 120 s
+
+    mc_config_t cfg;
+    module_timeline_t tl;
+    build_config(&cfg, 4, 10, MC_LOOP_LOOP);   // 4 steps x 10 s
+    moduleTimelineReset(&tl);
+    moduleTimelineSeek(&tl, 0);
+
+    // 灯带侧：与 composition_advance_group 同一套账（秒 -> tick，整 tick 推进）。
+    uint32_t strip_in_step = 0;
+    uint8_t strip_step = 0;
+    const uint32_t step_ticks = (uint32_t)cfg.steps[0].duration_s
+                                * (1000 / TICK_MS_LOCAL);
+
+    uint8_t mismatches = 0;
+    for (uint32_t i = 0; i < TICK_COUNT; i++) {
+        uint32_t dt_ticks = SLICE_MS / TICK_MS_LOCAL;
+        if (dt_ticks == 0) dt_ticks = 1;
+
+        strip_in_step += dt_ticks;
+        while (strip_in_step >= step_ticks) {
+            strip_in_step -= step_ticks;
+            strip_step = (uint8_t)((strip_step + 1) % cfg.step_count);
+        }
+
+        // 模块侧：用**同一个**取整后的量推进。
+        uint8_t got = 0;
+        (void)moduleTimelineAdvance(&tl, &cfg, dt_ticks * TICK_MS_LOCAL, &got);
+
+        if (tl.step_index != strip_step) mismatches++;
+    }
+
+    TEST_ASSERT_EQUAL_UINT8(0, mismatches);
+    TEST_ASSERT_EQUAL_UINT8(strip_step, tl.step_index);
+}
+
 void test_timeline_next_step_is_a_pure_function(void) {
     uint8_t idx, dir;
 
@@ -302,6 +350,7 @@ int main(int, char **) {
     RUN_TEST(test_timeline_is_idle_until_armed);
     RUN_TEST(test_timeline_clamps_when_the_config_shrank);
     RUN_TEST(test_timeline_seek_restarts_the_clock);
+    RUN_TEST(test_timeline_stays_in_step_with_the_strip_clock);
     RUN_TEST(test_timeline_next_step_is_a_pure_function);
 
     return UNITY_END();

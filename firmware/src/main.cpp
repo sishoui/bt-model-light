@@ -141,9 +141,6 @@ static void frameTask(void *) {
     // RMT 推 100 灯 × 8 pin 实际耗时可能 >TICK_MS，固定 dt=1 会让 step 变慢
     // （实测 5s 步骤跑 15s）。这里按墙钟时间推进，保证 step 时长准确。
     uint32_t last_ms = 0;
-    // 模块时间轴自己的上一轮时刻：last_ms 在循环顶部就更新成 now_ms 了，
-    // 这里要的是"距上一轮过了多久"，所以单独记一份。
-    uint32_t last_ms_step = 0;
     for (;;) {
         uint32_t now_ms = (uint32_t)(xTaskGetTickCount() * portTICK_PERIOD_MS);
         uint32_t dt_ticks;
@@ -154,9 +151,6 @@ static void frameTask(void *) {
             dt_ticks = elapsed_ms / TICK_MS;
             if (dt_ticks == 0) dt_ticks = 1; // 至少推进 1 tick，避免 0 速
         }
-        // 模块时间轴的增量（第一轮给 0：还没有"上一轮"）。
-        uint32_t dt_module_ms = (last_ms_step == 0) ? 0 : (now_ms - last_ms_step);
-        last_ms_step = now_ms;
         last_ms = now_ms;
 
         // 引脚归属（ADR-0039）：配置可能在 BLE 任务里刚被整份替换。
@@ -188,12 +182,14 @@ static void frameTask(void *) {
 
         // 模块链路：整机状态变化入队，然后每轮最多发一帧（ADR-0039 §8）。
         // 二者都在帧任务里，这就是"发送在单一上下文串行"的落点。
-        // 模块配置的转发也走这里（0x0C 写入只在 BLE 回调里置位）。
         //
-        // 换步时间轴（#46）用**墙钟增量**推进，与灯带侧同一个理由：
-        // ledRefreshAll 超过 TICK_MS 时按 tick 计数会让步骤变慢。
+        // 换步时间轴（#46）**必须用与灯带完全相同的计量单位推进**：
+        // composition_render_all() 拿到的是 dt_ticks（已按 TICK_MS 取整），
+        // 若这里改用精确毫秒，两条时间轴会因为量化方式不同而缓慢分叉——
+        // 灯带每轮丢一点余数、模块不丢，跑 30 分钟就会看出错位。同拍的前提
+        // 是同一把尺子，不是各自更准。
         forwardMasterState();
-        modulePlaybackTick(dt_module_ms);
+        modulePlaybackTick(dt_ticks * TICK_MS);
         moduleConfigPollForward();
         moduleLinkPump();
 
