@@ -524,7 +524,8 @@ Page({
     pinType: PIN_TYPE.STRIP,
     PIN_TYPE,
     // 类型下拉的选项与当前下标（picker 要的是下标，不是值）。
-    pinTypeLabels: ['灯带', '模块线'],
+    // 显示名按 GLOSSARY 的「LED 模块」写；代码/协议里仍叫 MODULE。
+    pinTypeLabels: ['灯带', 'LED 模块'],
     pinTypeIndex: 0,
     // 该设备是否不支持外设模块（旧固件 / MODULE_UNSUPPORTED）。为 true 时禁用类型选项。
     moduleUnsupported: false,
