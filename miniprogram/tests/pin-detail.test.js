@@ -25,6 +25,7 @@ const { getRecentColors, resetRecentColors } = require('../utils/recentColors')
 const { setCurrentBleClient } = require('../utils/bleClient')
 const autoSync = require('../utils/autoSync')
 const { decodeConfigBlob } = require('../utils/configCodec')
+const { encodeModuleConfig, decodeModuleConfig } = require('../utils/moduleCodec')
 const { CMD, EFF } = require('../utils/protocol_gen')
 const { effectColor } = require('../utils/chartHelpers')
 const moduleConfigClient = require('../utils/moduleConfigClient')
@@ -1664,6 +1665,7 @@ describe('pin-detail 模块配置（#47）', () => {
   let wx
   let app
   let dev
+  const defaultChaseParams = { level: 200, period_ms: 1000, width: 1, direction: 0 }
 
   beforeEach(() => {
     wx = createWxMock()
@@ -1750,15 +1752,107 @@ describe('pin-detail 模块配置（#47）', () => {
     expect(page.data.moduleConfig.steps).toHaveLength(5)
   })
 
-  test('模块级效果接管：单通道区应显示“被模块级效果接管”计算态', () => {
+  test('模块级效果已下线：编码恒发 module_effect_id=0，旧配置载入即清空', () => {
+    moduleStore.getModuleConfig.mockReturnValue({
+      channelCount: 2,
+      stepCount: 1,
+      steps: [
+        {
+          duration: 5,
+          fade: 0,
+          loopMode: 1,
+          moduleEffect: { name: 'CHASE', params: defaultChaseParams },
+          channels: [{ effect: 'SOLID', params: { level: 128 } }, { effect: null, params: {} }],
+        },
+      ],
+    })
     const page = load(0)
     page.onPinTypeToggle({ currentTarget: { dataset: { value: 1 } } })
-    // 选流水（CHASE，module scope）→ 单通道 pills 置灰，提示出现
-    page.onModuleStepModuleEffect({ currentTarget: { dataset: { si: 0, value: 'CHASE' } } })
-    const step = page.data.moduleConfig.steps[0]
-    expect(step.moduleEffect && step.moduleEffect.name).toBe('CHASE')
-    // 通道熄灭（option=null），模块级效果接管后单通道不再独立发光
-    expect(page.data.moduleConfig.steps[0].channels[0].effect).toBeNull()
+    // 老配置里的模块级效果被清掉（编辑器已无入口），通道效果原样保留
+    expect(page.data.moduleConfig.steps[0].moduleEffect).toBeNull()
+    expect(page.data.moduleConfig.steps[0].channels[0].effect).toBe('SOLID')
+    // 编码结果里 module_effect_id / module_param_len 都是 0
+    const bytes = encodeModuleConfig(page.data.moduleConfig)
+    const decoded = decodeModuleConfig(bytes)
+    expect(decoded.steps[0].moduleEffect).toBeNull()
+    expect(decoded.steps[0].channels[0].effect).toBe('SOLID')
+  })
+
+  test('灯组 = 通道：切灯组只换每步显示的那一路效果，时间轴不变', () => {
+    const page = load(0)
+    page.onPinTypeToggle({ currentTarget: { dataset: { value: 1 } } })
+    page.onModuleChannelCountChange({ detail: { value: 2 } })
+    // 通道 1 的第 1 步选常亮，通道 2 的第 1 步选呼吸
+    page.onPickModuleEffect({ currentTarget: { dataset: { si: 0, effect: 'SOLID' } } })
+    page.onPickModuleGroup({ currentTarget: { dataset: { group: 1 } } })
+    page.onPickModuleEffect({ currentTarget: { dataset: { si: 0, effect: 'BREATH' } } })
+    expect(page.data.moduleSteps[0].effect).toBe('BREATH')
+
+    // 切回通道 1：显示回到自己的常亮；共享时间轴（步数）不受影响
+    page.onPickModuleGroup({ currentTarget: { dataset: { group: 0 } } })
+    expect(page.data.moduleSteps[0].effect).toBe('SOLID')
+    expect(page.data.moduleSteps).toHaveLength(1)
+    // 两个通道的效果确实各存一份
+    const cfg = page.data.moduleConfig
+    expect(cfg.steps[0].channels[0].effect).toBe('SOLID')
+    expect(cfg.steps[0].channels[1].effect).toBe('BREATH')
+  })
+
+  test('共享时间轴：改时长/淡入/循环作用于整条轴，参数圆环按 schema 生成', () => {
+    const page = load(0)
+    page.onPinTypeToggle({ currentTarget: { dataset: { value: 1 } } })
+    page.onPickModuleEffect({ currentTarget: { dataset: { si: 0, effect: 'BLINK' } } })
+    page.onAddModuleStep()
+    expect(page.data.moduleSteps).toHaveLength(2)
+    // BLINK 三个参数：level(u8) / on_ms(u16) / off_ms(u16)，全是数值 → 三个圆环
+    expect(page.data.moduleSteps[0].fields.map((f) => f.name)).toEqual(['level', 'on_ms', 'off_ms'])
+    expect(page.data.moduleSteps[0].ringFields).toHaveLength(3)
+    // 毫秒读数：on_ms 显示 ms 而不是百分比
+    const onMs = page.data.moduleSteps[0].fields.find((f) => f.name === 'on_ms')
+    expect(onMs.valueText).toMatch(/ms$/)
+
+    page.onModuleStepField({ currentTarget: { dataset: { si: 1, field: 'duration' } }, detail: { value: 12 } })
+    page.onModuleStepField({ currentTarget: { dataset: { si: 1, field: 'fade' } }, detail: { value: 20 } })
+    expect(page.data.moduleSteps[1].duration).toBe(12)
+    expect(page.data.moduleSteps[1].fade).toBe(20)
+    expect(page.data.moduleSteps[1].fadeText).toBe('200ms')
+    // 总时长 = 两段之和（左轴与标题行同源）
+    expect(page.data.moduleStepsTotal).toBe(page.data.moduleSteps[0].duration + 12)
+  })
+
+  test('模块参数刻度轴：拖动改值并写回该步当前通道，松手才下发', () => {
+    const page = load(0)
+    page.onPinTypeToggle({ currentTarget: { dataset: { value: 1 } } })
+    page.onPickModuleEffect({ currentTarget: { dataset: { si: 0, effect: 'SOLID' } } })
+    moduleConfigClient.writeModuleConfig.mockClear()
+
+    page.onToggleModuleGauge({ currentTarget: { dataset: { si: 0, kind: 'm-param', name: 'level' } } })
+    expect(page.data.gauge.kind).toBe('m-param')
+    expect(page.data.gauge.name).toBe('level')
+    expect(page.data.gauge.readout).toMatch(/%$/)
+
+    // 轴拖到 0 → level 取量程下限；拖动期间不下发
+    page._gaugeRect = { left: 0, width: 0 }
+    page._applyGaugeX(0)
+    // width 为 0 时不换算，先给一个真宽度再拖
+    page._gaugeRect = { left: 0, width: 255 }
+    page._applyGaugeX(0)
+    expect(page.data.moduleConfig.steps[0].channels[0].params.level).toBe(0)
+    expect(moduleConfigClient.writeModuleConfig).not.toHaveBeenCalled()
+    page.onGaugeTouchEnd()
+    expect(moduleConfigClient.writeModuleConfig).toHaveBeenCalled()
+  })
+
+  test('模块枚举参数走选项卡：waveform 0/1 直接换档', () => {
+    const page = load(0)
+    page.onPinTypeToggle({ currentTarget: { dataset: { value: 1 } } })
+    page.onPickModuleEffect({ currentTarget: { dataset: { si: 0, effect: 'BREATH' } } })
+    // waveform 是唯一的枚举参数（正弦/三角），不进圆环
+    expect(page.data.moduleSteps[0].ringFields.map((f) => f.name)).not.toContain('waveform')
+    expect(page.data.moduleSteps[0].optionFields.map((f) => f.name)).toEqual(['waveform'])
+    page.onModuleParamOption({ currentTarget: { dataset: { si: 0, name: 'waveform', index: 1 } } })
+    expect(page.data.moduleConfig.steps[0].channels[0].params.waveform).toBe(1)
+    expect(page.data.moduleSteps[0].optionFields[0].valueText).toBe('三角')
   })
 
   test('模块配置改动下发：encode → writeModuleConfig → 落盘 moduleStore', async () => {

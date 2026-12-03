@@ -484,3 +484,86 @@ describe('pin-detail 竖向时间轴布局约束', () => {
     })
   })
 })
+
+describe('pin-detail 模块线编辑器（#47）', () => {
+  let css
+  let wxml
+  let js
+
+  beforeEach(() => {
+    const strip = (s) => s.replace(/^\s*@import\s[^\n]*$/gm, '')
+    css = strip(fs.readFileSync(WXSS, 'utf8')) + '\n' + strip(fs.readFileSync(SHARED_WXSS, 'utf8'))
+    wxml = fs.readFileSync(WXML, 'utf8')
+    js = fs.readFileSync(path.join(__dirname, '../pages/pin-detail/pin-detail.js'), 'utf8')
+  })
+
+  test('引脚类型是下拉选择，旧的二选一按钮已删干净', () => {
+    // picker + 下标驱动的选中态：切换走 onPinTypeChange → onPinTypeToggle。
+    expect(wxml).toContain('bindchange="onPinTypeChange"')
+    expect(wxml).toContain('range="{{pinTypeLabels}}"')
+    expect(wxml).toContain('value="{{pinTypeIndex}}"')
+    expect(wxml).not.toContain('pin-type-toggle')
+    expect(css).not.toContain('.pin-type-toggle')
+    // 下拉入口在无图/有图两种舞台下都要读得清：两种底各有一条规则。
+    expect(prop(ruleBody(css, '.pin-type-row__value'), 'background')).not.toBe('')
+    expect(prop(ruleBody(css, '.pin-type-row__value--on-img'), 'background')).toContain('rgba')
+  })
+
+  test('模块编辑器与灯带编辑器是两套分支，不复用同一块模板', () => {
+    // 灯带那套挂在 STRIP 上，模块那套挂在 MODULE 上，各自独立。
+    expect(wxml).toContain("pinType === PIN_TYPE.STRIP && groups.length")
+    expect(wxml).toContain('pinType === PIN_TYPE.MODULE && moduleConfig')
+    // 模块编辑器不再出现"模块级效果"入口（本期下线），也没有旧的全局滑块式布局。
+    expect(wxml).not.toContain('onModuleStepModuleEffect')
+    expect(wxml).not.toContain('module-effect-pill')
+    expect(wxml).not.toContain('channel-effect-pill')
+    expect(wxml).not.toContain('module-editor__slider')
+    expect(css).not.toContain('.module-editor__slider')
+    expect(css).not.toContain('.module-effect-pill')
+    // 代码里也没有模块级效果的写入口了。
+    expect(js).not.toContain('onModuleStepModuleEffect')
+    expect(js).not.toMatch(/moduleEffect:\s*\{/)
+  })
+
+  test('模块时间轴复用灯带的左轴结构（时刻 / 圆点 / 连线）', () => {
+    // 从模块编辑器那个 block 起切到灯效面板之前（注释里也提到这些类名，
+    // 所以要按标签切，不能按注释里的自然语言切）。
+    const modStart = wxml.indexOf('<block wx:if="{{pinType === PIN_TYPE.MODULE')
+    const modBlock = wxml.slice(modStart, wxml.indexOf('<!-- 模块线灯效面板', modStart))
+    expect(modBlock).toContain('tl-axis__time')
+    expect(modBlock).toContain('tl-axis__dot')
+    expect(modBlock).toContain('tl-axis__line')
+    // 时长圆点开的是模块自己的轴（kind 前缀 m-），不会写进灯带的 groups。
+    expect(modBlock).toContain('data-kind="m-duration"')
+    expect(modBlock).toContain('onToggleModuleGauge')
+  })
+
+  test('模块参数用圆环 + 刻度轴，刻度轴 kind 覆盖时长/淡入/参数三类', () => {
+    expect(wxml).toContain('data-kind="m-param"')
+    expect(wxml).toContain('data-kind="m-fade"')
+    for (const kind of ["'m-duration'", "'m-fade'", "'m-param'"]) {
+      expect(js).toContain(kind)
+    }
+    // 三类轴都从同一个手势入口进 _writeGauge，写回分派在那里。
+    expect(js).toMatch(/_writeGauge\(value, opts\)\s*\{[\s\S]*indexOf\('m-'\)/)
+  })
+
+  test('灯效面板两个：灯带一套（图层）、模块一套（步骤中的当前通道）', () => {
+    // 模块面板以自己的开关与写入口驱动，不借用灯带图层的 effectPickerTarget。
+    expect(wxml).toContain('moduleEffectPickerOpen')
+    expect(wxml).toContain('onPickModuleEffect')
+    expect(js).toContain('moduleEffectPickerStep')
+    // 两套面板都在，且各自有独立的关闭入口。
+    expect(wxml).toContain('onCloseEffectPicker')
+    expect(wxml).toContain('onCloseModuleEffectPicker')
+  })
+
+  test('模块侧补了三个独有效果图标（熄灭/渐变/频闪/烛光），常亮闪烁呼吸复用灯带图标', () => {
+    for (const name of ['off', 'fade', 'strobe', 'candle']) {
+      expect(css).toContain(`.bt-ico--e-${name}`)
+    }
+    // 复用意味着它们不能重复定义（自定义会与灯带那套漂移）。
+    const count = (css.match(/\.bt-ico--e-solid::before/g) || []).length
+    expect(count).toBe(1)
+  })
+})

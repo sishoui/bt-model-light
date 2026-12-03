@@ -83,6 +83,18 @@ function gaugeValueAt(ratio, min, max, steps) {
   return clamp(Math.round(min + idx * stride), min, max)
 }
 
+// 模块参数的读数：*_ms 是毫秒（"1200ms" 比 "45%" 更能判断快慢），其余给百分比。
+// buildModuleFields 与刻度轴共用这一处，圆环下的文字与轴里的读数不会漂。
+function moduleParamReadout(name, value, min, max) {
+  if (/_ms$/.test(String(name))) return `${value}ms`
+  return `${percentOfRatio(gaugeRatioOf(value, min, max))}%`
+}
+
+// 淡入读数：0 = 硬切（直接写"关"），其余按 10ms 单位换算成毫秒。
+function moduleFadeReadout(fade) {
+  return fade === 0 ? '关' : `${fade * 10}ms`
+}
+
 // 图层 VM 的卡片摘要重算（字段改动后调用）：色板摘要 + 渐变色带 + 分组字段。
 // Object.assign 保留 slot/lid/role 等位置元数据（ADR-0033）。
 function refreshLayerCard(layer) {
@@ -112,78 +124,247 @@ function defaultGroup(name) {
   return { gid: uid(), name: name || '灯组 1', ledStart: 0xff, ledEnd: 0xff, steps: [defaultStep(0)] }
 }
 
-// 模块配置的合理默认值：1 通道、1 步骤、3 秒、无模块级效果、通道熄灭。
+// ---- 模块线 VM（ADR-0039 / #47） --------------------------------------------
+// 模块链路的配置模型与灯带**不同构**：步骤（时长/淡入/循环）是全通道共享的
+// 一条时间轴，每个步骤里才按通道各带一份效果与参数（module-frame-spec §4.1）。
+// 所以这里把"灯组"映射到通道：灯组 N = 通道 N；时间轴只有一条，切换灯组只是
+// 换"每个步骤当前显示哪一路效果"。不套灯带的图层/圆环 VM——灯带是
+// 步骤 → 图层，模块是 步骤 → 通道，硬复用会让两套修改互相牵扯。
+//
+// 模块级效果（CHASE/NAV）本期不在编辑器出现：一步里整块接管与"每个灯组各自
+// 编排"是互斥的两套交互，先只做后者。载入旧配置时把 moduleEffect 清空，
+// 编码因此恒发 module_effect_id = 0（codec 与固件仍认识该字段，以后可恢复）。
+
+// 通道作用域的 6 个 LED 效果（effects-led.csv 0x20–0x25）。顺序即选择面板顺序。
+const MODULE_EFFECTS = ['SOLID', 'BLINK', 'FADE', 'BREATH', 'STROBE', 'CANDLE']
+const MODULE_EFFECT_LABELS = {
+  SOLID: '常亮',
+  BLINK: '闪烁',
+  FADE: '渐变',
+  BREATH: '呼吸',
+  STROBE: '频闪',
+  CANDLE: '烛光',
+}
+const MODULE_EFFECT_ICONS = {
+  SOLID: 'solid',
+  BLINK: 'blink',
+  FADE: 'fade',
+  BREATH: 'breath',
+  STROBE: 'strobe',
+  CANDLE: 'candle',
+}
+// 效果主题色（时间轴节点环 / 灯效方块用），与灯带那套效果色互不复用。
+const MODULE_EFFECT_COLORS = {
+  SOLID: '#0088FF',
+  BLINK: '#FF9F0A',
+  FADE: '#64D2FF',
+  BREATH: '#AF52DE',
+  STROBE: '#FF453A',
+  CANDLE: '#FFD60A',
+}
+const MODULE_EFFECT_OFF_COLOR = '#8E8E93'
+
+// 灯效选择面板：第一项是"熄灭"（effect = null，通道本步不亮）。
+const MODULE_EFFECT_OPTIONS = [{ value: null, label: '熄灭', icon: 'off' }].concat(
+  MODULE_EFFECTS.map((name) => ({
+    value: name,
+    label: MODULE_EFFECT_LABELS[name],
+    icon: MODULE_EFFECT_ICONS[name],
+  }))
+)
+
+// LED 效果参数的中文名与圆环图标（param 名 → 标签/图标类名）。
+const MODULE_PARAM_LABELS = {
+  level: '亮度',
+  on_ms: '亮时',
+  off_ms: '灭时',
+  fade_ms: '渐变',
+  min_level: '最暗',
+  max_level: '最亮',
+  period_ms: '周期',
+  waveform: '波形',
+  count: '次数',
+  base_level: '底亮',
+  depth: '抖动',
+  speed: '速度',
+}
+const MODULE_PARAM_ICONS = {
+  level: 'sun',
+  on_ms: 'lamp-on',
+  off_ms: 'lamp-off',
+  fade_ms: 'wave',
+  min_level: 'sun',
+  max_level: 'sun',
+  period_ms: 'clock',
+  waveform: 'wave',
+  count: 'dots',
+  base_level: 'sun',
+  depth: 'decay',
+  speed: 'speed',
+}
+// 枚举参数：整行选项卡（值 = min + 序号）。waveform 见 module-frame-spec §7。
+const MODULE_PARAM_OPTIONS = {
+  waveform: ['正弦', '三角'],
+}
+// 新建灯效时的参数默认值：亮类别默认给一个看得见的值，其余取 schema 下限。
+const MODULE_PARAM_DEFAULTS = {
+  level: 200,
+  base_level: 160,
+  min_level: 0,
+  max_level: 255,
+  depth: 60,
+  speed: 40,
+  count: 3,
+}
+
+// 通道数上限 / 步数上限（与 module_protocol_gen.h、codec 同源）。
+// 通道数下拉的 range 直接用中文标签（picker 显示的就是它），长度即上限。
+const MODULE_CHANNEL_OPTIONS = ['1 路', '2 路', '3 路', '4 路'].slice(0, MODULE_CHANNEL_MAX)
+
+function moduleEffectLabel(name) {
+  return MODULE_EFFECT_LABELS[name] || '熄灭'
+}
+
+// 新的灯组（通道）名：取"下一个没被占用的序号"，删中间一组再添加不会撞名。
+function nextModuleGroupName(names) {
+  const used = new Set(names || [])
+  for (let i = 1; i <= MODULE_CHANNEL_MAX; i++) {
+    const name = `灯组 ${i}`
+    if (!used.has(name)) return name
+  }
+  return `灯组 ${(names || []).length + 1}`
+}
+
+// 按 LED 效果 schema 生成一组默认参数。
+function defaultModuleEffectParams(name) {
+  const spec = LED_EFFECT_PARAMS[name]
+  if (!spec) return {}
+  const params = {}
+  for (const p of spec.params) {
+    const d = MODULE_PARAM_DEFAULTS[p.name]
+    params[p.name] = clampInt(d === undefined ? p.min : d, p.min, p.max)
+  }
+  return params
+}
+
+// 通道效果参数 → 渲染字段（圆环百分比 / 枚举选项 / 读数字符串）。
+// 与灯带的 buildParamFields 同构但不共用：模块参数里 *_ms 是毫秒，直接读
+// "1200ms" 比"45%"有用；灯带那套的清一色百分比会让人没法判断闪烁快慢。
+function buildModuleFields(effectName, params) {
+  const spec = LED_EFFECT_PARAMS[effectName]
+  const src = params || {}
+  return (spec ? spec.params : []).map((p) => {
+    const value = clampInt(src[p.name] === undefined ? p.min : src[p.name], p.min, p.max)
+    const options = MODULE_PARAM_OPTIONS[p.name] || null
+    const optionIndex = options ? clampInt(value - p.min, 0, options.length - 1) : 0
+    const percent = percentOfRatio(gaugeRatioOf(value, p.min, p.max))
+    const valueText = options ? options[optionIndex] : moduleParamReadout(p.name, value, p.min, p.max)
+    return {
+      name: p.name,
+      label: MODULE_PARAM_LABELS[p.name] || p.name,
+      icon: MODULE_PARAM_ICONS[p.name] || 'dot',
+      type: p.type,
+      min: p.min,
+      max: p.max,
+      value,
+      options,
+      optionIndex,
+      ring: percent,
+      steps: p.max - p.min + 1,
+      valueText,
+    }
+  })
+}
+
+// 一步的渲染 VM（只展开**当前灯组**那一路通道，其余通道留在 moduleConfig 里）。
+function moduleStepVM(mc, si, groupIndex) {
+  const step = mc.steps[si]
+  const ch = (step && step.channels && step.channels[groupIndex]) || { effect: null, params: {} }
+  const effect = ch.effect && MODULE_EFFECT_LABELS[ch.effect] ? ch.effect : null
+  const fields = effect ? buildModuleFields(effect, ch.params) : []
+  const fade = clampInt(step.fade, 0, 255)
+  const loopMode = clampInt(step.loopMode === undefined ? 1 : step.loopMode, 0, 2)
+  return {
+    sid: `mstep-${si}`,
+    duration: clampInt(step.duration, LIMITS.stepDurationMin, LIMITS.stepDurationMax),
+    fade,
+    fadeText: fade === 0 ? '关' : `${fade * 10}ms`,
+    fadeRing: percentOfRatio(gaugeRatioOf(fade, 0, 255)),
+    loopMode,
+    effect,
+    effectName: effect ? MODULE_EFFECT_LABELS[effect] : '熄灭',
+    effectIcon: effect ? MODULE_EFFECT_ICONS[effect] : 'off',
+    accent: effect ? MODULE_EFFECT_COLORS[effect] : MODULE_EFFECT_OFF_COLOR,
+    fields,
+    ringFields: fields.filter((f) => !f.options),
+    optionFields: fields.filter((f) => !!f.options),
+    empty: !effect,
+  }
+}
+
+// 灯组（= 通道）VM：名字存在 moduleConfig.channelNames（codec 不读，忽略未知键）。
+function moduleGroupsVM(mc) {
+  const count = (mc && mc.channelCount) || 1
+  const names = (mc && mc.channelNames) || []
+  return Array.from({ length: count }, (_, i) => ({
+    gid: `mch-${i}`,
+    channel: i + 1,
+    name: names[i] || `灯组 ${i + 1}`,
+  }))
+}
+
+// 共享时间轴的左轴派生：每段起始秒 + 总时长。
+function moduleAxisVM(mc) {
+  let acc = 0
+  const axis = ((mc && mc.steps) || []).map((s) => {
+    const item = { startAt: Math.round(acc * 10) / 10 }
+    acc += Math.max(0.1, Number(s.duration) || 1)
+    return item
+  })
+  return { axis, total: Math.round(acc * 10) / 10 }
+}
+
+// 默认模块配置：1 通道（1 个灯组）、1 步 3 秒、无淡入、循环、该通道熄灭。
 function defaultModuleConfig() {
   return {
     channelCount: 1,
     stepCount: 1,
+    channelNames: ['灯组 1'],
     steps: [{ duration: 3, fade: 0, loopMode: 1, moduleEffect: null, channels: [{ effect: null, params: {} }] }],
   }
 }
 
-// 默认模块步骤：1 秒、无淡入、单次、无模块级效果、全部通道熄灭。
-function defaultModuleStep(index) {
-  return {
-    duration: 1,
-    fade: 0,
-    loopMode: 1,
-    moduleEffect: null,
-    channels: Array.from({ length: 1 }, () => ({ effect: null, params: {} })),
-  }
-}
-
-// 默认模块级效果参数（按 LED_EFFECT_PARAMS min/first 值）。
-function defaultModuleEffectParams(name) {
-  const spec = LED_EFFECT_PARAMS[name]
-  const params = {}
-  for (const p of spec.params) {
-    if (p.type === 'u16') params[p.name] = p.min
-    else params[p.name] = p.min
-  }
-  return params
-}
-
-// 默认单通道效果参数。
-function defaultChannelEffectParams(name) {
-  const spec = LED_EFFECT_PARAMS[name]
-  const params = {}
-  for (const p of spec.params) {
-    if (p.type === 'u16') params[p.name] = p.min
-    else params[p.name] = p.min
-  }
-  return params
-}
-
-// 按 LED 效果 schema 展开渲染用参数字段（u8/u16 滑块，带 min/max/value）。
-function moduleParamFields(effectName, params) {
-  const spec = LED_EFFECT_PARAMS[effectName]
-  const src = params || {}
-  return (spec ? spec.params : []).map((p) => ({
-    name: p.name,
-    type: p.type,
-    min: p.min,
-    max: p.max,
-    value: clampInt(src[p.name] === undefined ? p.min : src[p.name], p.min, p.max),
-  }))
-}
-
-// 把模块配置里的 effect 补齐为渲染用 fields（仅 UI 元数据，编码不读）。
-function attachModuleConfigFields(mc) {
-  if (!mc) return mc
-  const out = Object.assign({}, mc)
-  out.steps = (mc.steps || []).map((s) => {
-    const o = Object.assign({}, s)
-    o.channels = (s.channels || []).map((c) =>
-      Object.assign({}, c, { fields: c.effect ? moduleParamFields(c.effect, c.params) : [] })
-    )
-    if (s.moduleEffect) {
-      o.moduleEffect = Object.assign({}, s.moduleEffect, {
-        fields: moduleParamFields(s.moduleEffect.name, s.moduleEffect.params),
-      })
-    }
-    return o
+// 存储/固件模型 → 页面模型：补齐 channelNames、通道槽、清掉模块级效果。
+// 只做结构归一，不动已有效果参数（越界值由 codec 编码时钳制）。
+function normalizeModuleConfig(src) {
+  const base = src || defaultModuleConfig()
+  const channelCount = clampInt(base.channelCount || 1, 1, MODULE_CHANNEL_MAX)
+  const names = Array.isArray(base.channelNames) ? base.channelNames.slice(0, channelCount) : []
+  while (names.length < channelCount) names.push(`灯组 ${names.length + 1}`)
+  const steps = (base.steps || []).map((s) => {
+    const channels = (s.channels || []).slice(0, channelCount)
+    while (channels.length < channelCount) channels.push({ effect: null, params: {} })
+    return Object.assign({}, s, {
+      // 本期不支持模块级效果：一律清空（编码恒发 0）。
+      moduleEffect: null,
+      channels: channels.map((c) => ({
+        effect: c && c.effect ? c.effect : null,
+        params: (c && c.params) || {},
+      })),
+    })
   })
-  return out
+  while (steps.length < 1) {
+    steps.push({ duration: 3, fade: 0, loopMode: 1, moduleEffect: null, channels: [] })
+  }
+  const finalSteps = steps.slice(0, MODULE_STEP_MAX)
+  return {
+    channelCount,
+    // stepCount 必须与 steps.length 严格相等（codec 的 validateModuleConfig
+    // 就是这么判的），所以它由数组长度导出，不信任存储里的旧值。
+    stepCount: finalSteps.length,
+    channelNames: names,
+    steps: finalSteps,
+  }
 }
 
 // 引脚条目归一为 PIN_TYPE：缺省/非 MODULE 皆视为灯带。
@@ -342,6 +523,9 @@ Page({
     // 引脚类型（ADR-0039）：STRIP 灯带 / MODULE 模块线。决定主体渲染哪个编辑器。
     pinType: PIN_TYPE.STRIP,
     PIN_TYPE,
+    // 类型下拉的选项与当前下标（picker 要的是下标，不是值）。
+    pinTypeLabels: ['灯带', '模块线'],
+    pinTypeIndex: 0,
     // 该设备是否不支持外设模块（旧固件 / MODULE_UNSUPPORTED）。为 true 时禁用类型选项。
     moduleUnsupported: false,
     // 当前引脚的模块配置（Storage 真相源 bt_module_config_<deviceId>）。type===MODULE 时编辑。
@@ -416,30 +600,21 @@ Page({
     groupsPerPinMax: LIMITS.groupsPerPinMax,
     stepsPerGroupMax: LIMITS.stepsPerGroupMax,
     layersPerStepMax: LIMITS.layersPerStepMax,
-    // 模块编辑器静态选项（type === MODULE 时渲染）。
-    channelCountOptions: [1, 2, 3, 4],
-    stepCountOptions: [1, 2, 3, 4, 5],
-    loopModeOptions: [
-      { value: 0, label: '单次' },
-      { value: 1, label: '循环' },
-      { value: 2, label: '往复' },
-    ],
-    // 模块级效果：无 / CHASE(流水) / NAV(航行灯)。
-    moduleEffectOptions: [
-      { value: null, label: '无' },
-      { value: 'CHASE', label: '流水' },
-      { value: 'NAV', label: '航行灯' },
-    ],
-    // 单通道效果：熄灭 / 6 个 channel-scope LED 效果。
-    channelEffectOptions: [
-      { value: null, label: '熄灭' },
-      { value: 'SOLID', label: '常亮' },
-      { value: 'BLINK', label: '闪烁' },
-      { value: 'FADE', label: '渐变' },
-      { value: 'BREATH', label: '呼吸' },
-      { value: 'STROBE', label: '频闪' },
-      { value: 'CANDLE', label: '烛光' },
-    ],
+    // 模块线编辑器（type === MODULE 时渲染）。通道数上限就是灯组数上限：
+    // 一个灯组 = 一路通道，两边不另设概念。
+    moduleChannelOptions: MODULE_CHANNEL_OPTIONS,
+    moduleStepCountOptions: [1, 2, 3, 4, 5].slice(0, MODULE_STEP_MAX),
+    // 灯效选择面板（熄灭 + 6 个通道级效果）。
+    moduleEffectOptions: MODULE_EFFECT_OPTIONS,
+    // 灯组（= 通道）VM、共享时间轴的每步 VM 与左轴派生。
+    moduleGroups: [],
+    moduleSteps: [],
+    moduleActiveGroup: 0,
+    moduleStepAxis: [],
+    moduleStepsTotal: 0,
+    // 灯效面板打开态 + 目标步骤（面板里的高亮按 moduleSteps[si].effect 判）。
+    moduleEffectPickerOpen: false,
+    moduleEffectPickerStep: 0,
     loopModeLabels: ['单次', '循环', '往复'],
   },
 
@@ -544,9 +719,7 @@ Page({
     // 模块线引脚：加载已保存的模块配置；切回灯带时配置保留（不清）。
     let moduleConfig = null
     if (pinType === PIN_TYPE.MODULE && this._deviceId) {
-      moduleConfig = attachModuleConfigFields(
-        moduleStore.getModuleConfig(this._deviceId, pin) || defaultModuleConfig()
-      )
+      moduleConfig = normalizeModuleConfig(moduleStore.getModuleConfig(this._deviceId, pin))
     }
 
     this.setData({
@@ -554,6 +727,7 @@ Page({
       pin,
       ledCount,
       pinType,
+      pinTypeIndex: pinType === PIN_TYPE.MODULE ? 1 : 0,
       moduleConfig,
       img: (pinEntry && pinEntry.img) || '',
       pinName: (pinEntry && pinEntry.name) || `引脚 ${pin + 1}`,
@@ -571,6 +745,7 @@ Page({
     // 初始灯珠网格按 activeGroup=0 渲染，含其他组占用灰显。
     this.setData({ ledCells: this._buildLedCells(groups[0], ledCount, this._computeOccupied(0), null) })
     this._refreshStepAxis()
+    this._refreshModuleVM(0)
   },
 
   // ---- 阶段排序（长按时长圆点拖拽） ------------------------------------------
@@ -858,6 +1033,80 @@ Page({
     }
   },
 
+  // ---- 模块线的刻度轴（时长 / 淡入 / 通道效果参数） ---------------------------
+  // 与灯带共用同一套轴控件与手势（.gauge__track 只有一个），只是 kind 前缀 'm'，
+  // 写回目标从"图层字段"换成"该步当前通道的效果参数"。
+
+  onToggleModuleGauge(e) {
+    const ds = e.currentTarget.dataset
+    const si = Number(ds.si)
+    const kind = ds.kind || 'm-param'
+    const name = ds.name || ''
+    const cur = this.data.gauge
+    if (cur && cur.si === si && cur.kind === kind && cur.name === name) {
+      this._closeGauge()
+      return
+    }
+    const step = this.data.moduleSteps[si]
+    if (!step) return
+    let gauge = null
+    if (kind === 'm-duration') {
+      gauge = {
+        si,
+        li: -1,
+        kind,
+        name: 'duration',
+        label: '时长',
+        min: LIMITS.stepDurationMin,
+        max: LIMITS.stepDurationMax,
+        steps: LIMITS.stepDurationMax - LIMITS.stepDurationMin + 1,
+        value: step.duration,
+        readout: `${step.duration}s`,
+        ratio: gaugeRatioOf(step.duration, LIMITS.stepDurationMin, LIMITS.stepDurationMax),
+      }
+    } else if (kind === 'm-fade') {
+      gauge = {
+        si,
+        li: -1,
+        kind,
+        name: 'fade',
+        label: '淡入',
+        min: 0,
+        max: 255,
+        steps: 256,
+        value: step.fade,
+        readout: moduleFadeReadout(step.fade),
+        ratio: gaugeRatioOf(step.fade, 0, 255),
+      }
+    } else {
+      const field = (step.fields || []).find((f) => f.name === name)
+      if (!field || field.options) return // 枚举走选项卡
+      const ratio = gaugeRatioOf(field.value, field.min, field.max)
+      gauge = {
+        si,
+        li: -1,
+        kind: 'm-param',
+        name: field.name,
+        label: field.label,
+        min: field.min,
+        max: field.max,
+        steps: field.steps,
+        value: field.value,
+        readout: moduleParamReadout(field.name, field.value),
+        ratio,
+      }
+    }
+    this._openGauge(gauge)
+    if (wx.vibrateShort) wx.vibrateShort({ type: 'light' })
+  },
+
+  // 模块轴的读数与灯带同源：时长秒、淡入 ms、参数按名字决定 ms/百分比。
+  _moduleGaugeReadout(gauge, value) {
+    if (gauge.kind === 'm-duration') return `${value}s`
+    if (gauge.kind === 'm-fade') return moduleFadeReadout(value)
+    return moduleParamReadout(gauge.name, value)
+  },
+
   // 刻度轴拖动：像素位置 → 量程比例 → 量化后的值，实时写回 VM 并同步圆环。
   // 拖动中 silent（不下发）；松手由 onGaugeTouchEnd 落盘。
   _applyGaugeX(touchX) {
@@ -867,10 +1116,11 @@ Page({
     const value = gaugeValueAt(ratio, gauge.min, gauge.max, gauge.steps)
     if (value === gauge.value) return
     const nextRatio = gaugeRatioOf(value, gauge.min, gauge.max)
+    const isModule = String(gauge.kind).indexOf('m-') === 0
     this.setData({
       'gauge.value': value,
       'gauge.ratio': nextRatio,
-      'gauge.readout': gauge.kind === 'duration' ? `${value}s` : `${percentOfRatio(nextRatio)}%`,
+      'gauge.readout': isModule ? this._moduleGaugeReadout(gauge, value) : gauge.kind === 'duration' ? `${value}s` : `${percentOfRatio(nextRatio)}%`,
     })
     this._writeGauge(value, { silent: true })
   },
@@ -881,6 +1131,33 @@ Page({
     const gauge = this.data.gauge
     if (!gauge) return
     const si = gauge.si
+    // 模块线的三种轴（时长 / 淡入 / 通道参数）写回 moduleConfig。
+    if (String(gauge.kind).indexOf('m-') === 0) {
+      if (gauge.kind === 'm-duration') {
+        const mc = this.data.moduleConfig
+        if (!mc) return
+        const steps = mc.steps.map((s, i) =>
+          i === si
+            ? Object.assign({}, s, { duration: clamp(value, LIMITS.stepDurationMin, LIMITS.stepDurationMax) })
+            : s
+        )
+        this.setData({ moduleConfig: Object.assign({}, mc, { steps }) })
+        this._refreshModuleVM()
+        if (!(opts && opts.silent)) this._commitModuleConfig()
+        return
+      }
+      if (gauge.kind === 'm-fade') {
+        const mc = this.data.moduleConfig
+        if (!mc) return
+        const steps = mc.steps.map((s, i) => (i === si ? Object.assign({}, s, { fade: clamp(value, 0, 255) }) : s))
+        this.setData({ moduleConfig: Object.assign({}, mc, { steps }) })
+        this._refreshModuleVM()
+        if (!(opts && opts.silent)) this._commitModuleConfig()
+        return
+      }
+      this._writeModuleParam(si, gauge.name, clamp(value, gauge.min, gauge.max), opts)
+      return
+    }
     if (gauge.kind === 'duration') {
       this._editActiveGroup((group, steps) => {
         steps[si] = Object.assign({}, steps[si], { duration: clamp(value, LIMITS.stepDurationMin, LIMITS.stepDurationMax) })
@@ -1076,6 +1353,14 @@ Page({
 
   // ---- 引脚类型切换（灯带 / 模块线，ADR-0039） ----
 
+  // 类型下拉（picker）：值即下标 0=灯带 / 1=模块线。
+  onPinTypeChange(e) {
+    const index = Number(e.detail.value)
+    this.onPinTypeToggle({
+      currentTarget: { dataset: { value: index === 1 ? PIN_TYPE.MODULE : PIN_TYPE.STRIP } },
+    })
+  },
+
   // 切换引脚类型：立即落盘 pin.type → autoSync 下发整机配置（模块线 group_count=0
   // 已由 configCodec 处理）；灯组配置保留，切回灯带时原编辑器恢复且数据不丢。
   onPinTypeToggle(e) {
@@ -1100,14 +1385,217 @@ Page({
     if (verr) return
     saveDeviceConfig(this._deviceId, config)
     autoSync.schedule(this._deviceId, config)
-    this.setData({ pinType: nextType })
-    if (nextType === PIN_TYPE.MODULE && this._deviceId) {
-      this.setData({
-        moduleConfig: attachModuleConfigFields(
-          moduleStore.getModuleConfig(this._deviceId, pin) || defaultModuleConfig()
-        ),
+    this.setData({ pinType: nextType, pinTypeIndex: nextType === PIN_TYPE.MODULE ? 1 : 0 })
+    // 两种编辑器共用 gauge 这一个槽位：换类型时先收起，否则切过去会看到
+    // 指向另一套数据的轴。灯效面板同理（它的目标是灯带的图层）。
+    this._resetGauge()
+    this.setData({ moduleEffectPickerOpen: false, effectPickerOpen: false, effectPickerTarget: null })
+    if (nextType === PIN_TYPE.MODULE) {
+      const mc = normalizeModuleConfig(moduleStore.getModuleConfig(this._deviceId, pin))
+      this.setData({ moduleConfig: mc })
+      this._refreshModuleVM(0)
+    }
+  },
+
+  // 模块页 VM 重算：灯组（= 通道）列表、每步的当前通道效果、共享时间轴左轴。
+  // 所有模块编辑都收敛到这里，避免"改了 moduleConfig 却只刷新了半边界面"。
+  _refreshModuleVM(groupIndex) {
+    const mc = this.data.moduleConfig
+    if (!mc) {
+      this.setData({ moduleGroups: [], moduleSteps: [], moduleStepAxis: [], moduleStepsTotal: 0 })
+      return
+    }
+    const active = clampInt(groupIndex === undefined ? this.data.moduleActiveGroup : groupIndex, 0, mc.channelCount - 1)
+    const steps = mc.steps.map((_, si) => moduleStepVM(mc, si, active))
+    const axis = moduleAxisVM(mc)
+    this.setData({
+      moduleGroups: moduleGroupsVM(mc),
+      moduleSteps: steps,
+      moduleActiveGroup: active,
+      moduleStepAxis: axis.axis,
+      moduleStepsTotal: axis.total,
+    })
+  },
+
+  // 切灯组（= 换通道）：时间轴不重建，只换每步显示的那一路效果。
+  onPickModuleGroup(e) {
+    const index = Number(e.currentTarget.dataset.group)
+    if (!this.data.moduleConfig) return
+    if (index === this.data.moduleActiveGroup) return
+    this._resetGauge()
+    this.setData({ moduleEffectPickerOpen: false })
+    this._refreshModuleVM(index)
+    if (wx.vibrateShort) wx.vibrateShort({ type: 'light' })
+  },
+
+  // 通道数（= 灯组数）：增删通道时同步裁剪/补齐名字与每步通道列表。
+  onModuleChannelCountChange(e) {
+    const mc = this.data.moduleConfig
+    if (!mc) return
+    const v = clampInt(e.detail.value, 1, MODULE_CHANNEL_MAX)
+    const names = (mc.channelNames || []).slice(0, v)
+    while (names.length < v) names.push(nextModuleGroupName(names))
+    const steps = mc.steps.map((s) => {
+      const channels = (s.channels || []).slice(0, v)
+      while (channels.length < v) channels.push({ effect: null, params: {} })
+      return Object.assign({}, s, { channels, moduleEffect: null })
+    })
+    // 当前灯组可能被裁掉：收到新的末位。
+    const active = Math.min(this.data.moduleActiveGroup, v - 1)
+    this._resetGauge()
+    this.setData({ moduleConfig: Object.assign({}, mc, { channelCount: v, channelNames: names, steps }) })
+    this._refreshModuleVM(active)
+    this._commitModuleConfig()
+  },
+
+  onModuleStepCountChange(e) {
+    const mc = this.data.moduleConfig
+    if (!mc) return
+    const v = clampInt(e.detail.value, 1, MODULE_STEP_MAX)
+    this._resizeModuleSteps(mc, v)
+  },
+
+  // 添加一步（追加到末尾）：时长/淡入/循环取默认，各通道熄灭。
+  onAddModuleStep() {
+    const mc = this.data.moduleConfig
+    if (!mc) return
+    if (mc.steps.length >= MODULE_STEP_MAX) {
+      wx.showToast({ title: `每模块最多 ${MODULE_STEP_MAX} 个步骤`, icon: 'none' })
+      return
+    }
+    this._resizeModuleSteps(mc, mc.steps.length + 1)
+  },
+
+  // 删除一步：至少留一步（一步都没有的配置模块侧无从播放）。
+  onDeleteModuleStep(e) {
+    const mc = this.data.moduleConfig
+    if (!mc) return
+    const si = Number(e.currentTarget.dataset.si)
+    if (mc.steps.length <= 1) {
+      wx.showToast({ title: '至少保留一个步骤', icon: 'none' })
+      return
+    }
+    this._resetGauge()
+    const steps = mc.steps.filter((_, i) => i !== si)
+    this.setData({ moduleConfig: Object.assign({}, mc, { stepCount: steps.length, steps }) })
+    this._refreshModuleVM()
+    this._commitModuleConfig()
+  },
+
+  // 步数伸缩的共用实现：裁剪多余步骤 / 按当前通道数补齐新步骤。
+  _resizeModuleSteps(mc, v) {
+    const steps = (mc.steps || []).slice(0, v)
+    while (steps.length < v) {
+      steps.push({
+        duration: 3,
+        fade: 0,
+        loopMode: 1,
+        moduleEffect: null,
+        channels: Array.from({ length: mc.channelCount }, () => ({ effect: null, params: {} })),
       })
     }
+    this.setData({ moduleConfig: Object.assign({}, mc, { stepCount: steps.length, steps }) })
+    this._refreshModuleVM()
+    this._commitModuleConfig()
+  },
+
+  // 每步的共享字段：时长 / 淡入 / 循环模式（全通道共用一条时间轴）。
+  onModuleStepField(e) {
+    const mc = this.data.moduleConfig
+    if (!mc) return
+    const si = Number(e.currentTarget.dataset.si)
+    const field = e.currentTarget.dataset.field
+    const raw = e.detail.value
+    let value = Number(raw)
+    if (field === 'duration') value = clampInt(value, LIMITS.stepDurationMin, LIMITS.stepDurationMax)
+    else if (field === 'fade') value = clampInt(value, 0, 255)
+    else if (field === 'loopMode') value = clampInt(value, 0, 2)
+    const steps = mc.steps.map((s, i) => (i === si ? Object.assign({}, s, { [field]: value }) : s))
+    this.setData({ moduleConfig: Object.assign({}, mc, { steps }) })
+    this._refreshModuleVM()
+    this._commitModuleConfig()
+  },
+
+  // 灯效面板：点某一步的灯效方块打开（编辑的是**当前灯组**在这一步的效果）。
+  onOpenModuleEffectPicker(e) {
+    const si = Number(e.currentTarget.dataset.si)
+    if (!this.data.moduleSteps[si]) return
+    this._resetGauge()
+    this.setData({ moduleEffectPickerOpen: true, moduleEffectPickerStep: si })
+    if (wx.vibrateShort) wx.vibrateShort({ type: 'light' })
+  },
+
+  onCloseModuleEffectPicker() {
+    this.setData({ moduleEffectPickerOpen: false })
+  },
+
+  // 选一个灯效：按 schema 重建该步的参数（换效果即重置参数，与灯带同口径）。
+  onPickModuleEffect(e) {
+    const ds = e.currentTarget.dataset
+    const si = Number(ds.si)
+    const raw = ds.effect
+    const value = raw === undefined || raw === null || raw === '' ? null : String(raw)
+    const mc = this.data.moduleConfig
+    if (!mc) return
+    const active = this.data.moduleActiveGroup
+    const steps = mc.steps.map((s, i) => {
+      if (i !== si) return s
+      const channels = (s.channels || []).slice()
+      channels[active] = value
+        ? { effect: value, params: defaultModuleEffectParams(value) }
+        : { effect: null, params: {} }
+      return Object.assign({}, s, { channels, moduleEffect: null })
+    })
+    this.setData({ moduleConfig: Object.assign({}, mc, { steps }), moduleEffectPickerOpen: false })
+    this._refreshModuleVM()
+    this._commitModuleConfig()
+    if (wx.vibrateShort) wx.vibrateShort({ type: 'light' })
+  },
+
+  // 灯效参数：数值参数走刻度轴写回，枚举参数走选项卡。
+  onModuleParamOption(e) {
+    const ds = e.currentTarget.dataset
+    const si = Number(ds.si)
+    const name = ds.name
+    const index = Number(ds.index)
+    const field = this._moduleField(si, name)
+    if (!field || !field.options) return
+    this._writeModuleParam(si, name, field.min + index)
+  },
+
+  _moduleField(si, name) {
+    const step = this.data.moduleSteps[si]
+    return (step && step.fields.find((f) => f.name === name)) || null
+  },
+
+  // 把参数值写回 moduleConfig.steps[si].channels[active]，并重算界面。
+  // opts.silent：刻度轴拖动中（只更界面，不落盘下发）；松手再发一次。
+  _writeModuleParam(si, name, value, opts) {
+    const mc = this.data.moduleConfig
+    if (!mc) return
+    const active = this.data.moduleActiveGroup
+    const steps = mc.steps.map((s, i) => {
+      if (i !== si) return s
+      const channels = (s.channels || []).slice()
+      const ch = Object.assign({}, channels[active])
+      if (!ch.effect) return s
+      ch.params = Object.assign({}, ch.params, { [name]: value })
+      channels[active] = ch
+      return Object.assign({}, s, { channels })
+    })
+    this.setData({ moduleConfig: Object.assign({}, mc, { steps }) })
+    this._refreshModuleVM()
+    if (!(opts && opts.silent)) this._commitModuleConfig()
+  },
+
+  // 校验 → 编码 → 下发 → 落盘；顺带刷新模块配置的同步状态。
+  _commitModuleConfig() {
+    const mc = this.data.moduleConfig
+    if (!mc) return
+    const next = Object.assign({}, mc, { stepCount: mc.steps.length })
+    const verr = validateModuleConfig(next)
+    if (verr) return // 编辑中间态的瞬时非法不下发，避免刷屏
+    this._writeModuleConfig(this.data.pin, next)
   },
 
   // 写入某引脚的模块 CONFIG：编码 → moduleConfigClient.writeModuleConfig → 落盘 moduleStore。
@@ -1138,115 +1626,6 @@ Page({
     })
   },
 
-  // ---- 模块编辑器：任意有效改动即编码下发（无保存按钮） ----
-
-  onModuleChannelCountChange(e) {
-    const v = Math.max(1, Math.min(MODULE_CHANNEL_MAX, Number(e.detail.value) || 1))
-    const mc = Object.assign({}, this.data.moduleConfig, { channelCount: v })
-    // 通道数变更：钳制每步通道列表（超出截断，不足补熄灭通道）。
-    const steps = mc.steps.map((s) => {
-      const channels = (s.channels || []).slice()
-      while (channels.length < v) channels.push({ effect: null, params: {} })
-      channels.length = v
-      return Object.assign({}, s, { channels })
-    })
-    this._setModuleConfig(Object.assign({}, mc, { steps }))
-  },
-
-  onModuleStepCountChange(e) {
-    const v = Math.max(1, Math.min(MODULE_STEP_MAX, Number(e.detail.value) || 1))
-    const mc = Object.assign({}, this.data.moduleConfig, { stepCount: v })
-    const cc = mc.channelCount
-    const steps = (mc.steps || []).slice()
-    while (steps.length < v) {
-      steps.push({
-        duration: 1,
-        fade: 0,
-        loopMode: 1,
-        moduleEffect: null,
-        channels: Array.from({ length: cc }, () => ({ effect: null, params: {} })),
-      })
-    }
-    steps.length = v
-    this._setModuleConfig(Object.assign({}, mc, { steps }))
-  },
-
-  onModuleStepField(e) {
-    const si = Number(e.currentTarget.dataset.si)
-    const field = e.currentTarget.dataset.field
-    const v = e.detail.value !== undefined ? e.detail.value : e.detail.checked
-    const mc = Object.assign({}, this.data.moduleConfig)
-    const steps = mc.steps.map((s, i) => (i === si ? Object.assign({}, s, { [field]: v }) : s))
-    this._setModuleConfig(Object.assign({}, mc, { steps }))
-  },
-
-  onModuleStepModuleEffect(e) {
-    const si = Number(e.currentTarget.dataset.si)
-    const value = e.currentTarget.dataset.value // null | 'CHASE' | 'NAV'
-    const mc = Object.assign({}, this.data.moduleConfig)
-    const steps = mc.steps.map((s, i) => {
-      if (i !== si) return s
-      const me = value === null ? null : { name: value, params: defaultModuleEffectParams(value) }
-      return Object.assign({}, s, { moduleEffect: me })
-    })
-    this._setModuleConfig(Object.assign({}, mc, { steps }))
-  },
-
-  onModuleChannelEffect(e) {
-    const si = Number(e.currentTarget.dataset.si)
-    const ci = Number(e.currentTarget.dataset.ci)
-    const value = e.currentTarget.dataset.value // null | effect name
-    const mc = Object.assign({}, this.data.moduleConfig)
-    const steps = mc.steps.map((s, i) => {
-      if (i !== si) return s
-      const channels = s.channels.map((c, j) => (j === ci ? Object.assign({}, c, { effect: value, params: value === null ? {} : defaultChannelEffectParams(value) }) : c))
-      return Object.assign({}, s, { channels })
-    })
-    this._setModuleConfig(Object.assign({}, mc, { steps }))
-  },
-
-  onModuleChannelParam(e) {
-    const si = Number(e.currentTarget.dataset.si)
-    const ci = Number(e.currentTarget.dataset.ci)
-    const name = e.currentTarget.dataset.name
-    const v = Number(e.detail.value)
-    const mc = Object.assign({}, this.data.moduleConfig)
-    const steps = mc.steps.map((s, i) => {
-      if (i !== si) return s
-      const channels = s.channels.map((c, j) => {
-        if (j !== ci || !c.effect) return c
-        return Object.assign({}, c, { params: Object.assign({}, c.params, { [name]: v }) })
-      })
-      return Object.assign({}, s, { channels })
-    })
-    this._setModuleConfig(Object.assign({}, mc, { steps }))
-  },
-
-  onModuleModuleEffectParam(e) {
-    const si = Number(e.currentTarget.dataset.si)
-    const name = e.currentTarget.dataset.name
-    const v = Number(e.detail.value)
-    const mc = Object.assign({}, this.data.moduleConfig)
-    const steps = mc.steps.map((s, i) => {
-      if (i !== si || !s.moduleEffect) return s
-      return Object.assign({}, s, {
-        moduleEffect: Object.assign({}, s.moduleEffect, {
-          params: Object.assign({}, s.moduleEffect.params, { [name]: v }),
-        }),
-      })
-    })
-    this._setModuleConfig(Object.assign({}, mc, { steps }))
-  },
-
-  // 统一入口：校验 → 编码 → 下发 → 落盘 moduleStore；驱动 moduleSyncState。
-  _setModuleConfig(next) {
-    if (!this._deviceId) return
-    const verr = validateModuleConfig(next)
-    if (verr) return // 编辑中间态的瞬时非法不下发，避免刷屏
-    const pin = this.data.pin
-    this._writeModuleConfig(pin, next)
-    this.setData({ moduleConfig: attachModuleConfigFields(next) })
-  },
 
 
   // ---- 灯组（默认 1 个，增删都在配置弹窗里；卡片上显示灯珠区间） ----------------

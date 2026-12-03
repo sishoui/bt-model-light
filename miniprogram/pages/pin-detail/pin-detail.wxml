@@ -71,22 +71,23 @@
         />
       </view>
       <text class="pin-stage__pin-no">引脚 {{pin + 1}}</text>
-      <!-- 引脚类型切换（灯带 / 模块线，ADR-0039）：切换立即落盘 + 下发，灯组配置保留 -->
-      <view class="pin-type-toggle">
-        <text class="pin-type-toggle__label">类型</text>
-        <view class="pin-type-toggle__options">
-          <view
-            class="pin-type-toggle__opt {{pinType === PIN_TYPE.STRIP ? 'pin-type-toggle__opt--on' : ''}}"
-            data-value="{{PIN_TYPE.STRIP}}"
-            bindtap="onPinTypeToggle"
-          >灯带</view>
-          <view
-            class="pin-type-toggle__opt {{pinType === PIN_TYPE.MODULE ? 'pin-type-toggle__opt--on' : ''}}"
-            data-value="{{PIN_TYPE.MODULE}}"
-            bindtap="onPinTypeToggle"
-          >模块线</view>
-        </view>
-        <view wx:if="{{moduleUnsupported}}" class="pin-type-toggle__hint">该设备不支持外设模块</view>
+      <!-- 引脚类型（灯带 / 模块线，ADR-0039）：下拉选择，切换立即落盘 + 下发。
+           两种类型各有一套编辑器，切换只换渲染分支，灯组配置与模块配置互不清空。 -->
+      <view class="pin-type-row">
+        <text class="pin-type-row__label">类型</text>
+        <picker
+          class="pin-type-row__picker"
+          range="{{pinTypeLabels}}"
+          value="{{pinTypeIndex}}"
+          disabled="{{moduleUnsupported}}"
+          bindchange="onPinTypeChange"
+        >
+          <view class="pin-type-row__value {{img ? 'pin-type-row__value--on-img' : ''}}">
+            <text>{{pinTypeLabels[pinTypeIndex]}}</text>
+            <text class="pin-type-row__caret">▾</text>
+          </view>
+        </picker>
+        <text wx:if="{{moduleUnsupported}}" class="pin-type-row__hint">该设备不支持外设模块</text>
       </view>
     </view>
   </view>
@@ -423,138 +424,195 @@
 
   </block>
 
-  <!-- 模块编辑器：模块线引脚下编辑通道数、步骤、模块级效果与各通道效果 -->
-  <block wx:if="{{pinType === PIN_TYPE.MODULE}}">
-    <view class="module-editor">
-      <view class="module-editor__section">
-        <text class="module-editor__section-title">通道数</text>
-        <picker
-          class="module-editor__picker"
-          range="{{channelCountOptions}}"
-          value="{{moduleConfig.channelCount}}"
-          bindchange="onModuleChannelCountChange"
-        ></picker>
+  <!-- 模块线编辑器（ADR-0039 / #47）。与灯带同形不同构：
+       「灯组」= 一路 PWM 通道（多通道对应多灯组），时间轴只有一条、全通道共享
+       （时长/淡入/循环是帧里的步骤字段，module-frame-spec §4.1）；
+       每个灯组在每个步骤里各自配一份灯效与参数——切灯组只是换"这一步显示哪一路"。
+       复用灯带的视觉语汇（灯组横条卡、竖向时间轴、圆环 + 刻度轴、灯效磁贴面板），
+       但整套 VM 与写入口都是模块自己的（m-duration / m-fade / m-param 三类轴）。 -->
+  <block wx:if="{{pinType === PIN_TYPE.MODULE && moduleConfig}}">
+    <!-- 灯组（通道）标题行：数量 = 通道数，右侧下拉直接改通道数。
+         上限 4 就是硬件 PWM 路数，不另设"通道"概念。 -->
+    <view class="group-head">
+      <text class="group-head__title">灯组</text>
+      <text class="group-head__count">{{moduleGroups.length}}/{{moduleChannelOptions.length}}</text>
+      <picker
+        class="module-count-picker"
+        range="{{moduleChannelOptions}}"
+        value="{{moduleConfig.channelCount - 1}}"
+        bindchange="onModuleChannelCountChange"
+      >
+        <view class="module-count-picker__value">通道 {{moduleConfig.channelCount}} ▾</view>
+      </picker>
+    </view>
+    <view class="group-row">
+      <view
+        wx:for="{{moduleGroups}}"
+        wx:key="gid"
+        wx:for-item="grp"
+        wx:for-index="gi"
+        class="group-card {{moduleActiveGroup === gi ? 'group-card--on' : ''}} bt-pressable"
+        data-group="{{gi}}"
+        bindtap="onPickModuleGroup"
+      >
+        <text class="group-card__no">{{gi + 1}}</text>
+        <text class="group-card__name">{{grp.name}}</text>
+        <text class="group-card__range">通道 {{grp.channel}}</text>
       </view>
-      <view class="module-editor__section">
-        <text class="module-editor__section-title">步数</text>
-        <picker
-          class="module-editor__picker"
-          range="{{stepCountOptions}}"
-          value="{{moduleConfig.stepCount}}"
-          bindchange="onModuleStepCountChange"
-        ></picker>
-      </view>
+    </view>
 
-      <block wx:for="{{moduleConfig.steps}}" wx:key="*" wx:for-item="step" wx:for-index="si">
-        <view class="module-editor__step">
-          <view class="module-editor__step-head">
-            <text class="module-editor__step-no">步骤 {{si + 1}}</text>
-            <view class="module-editor__row module-editor__row--compact">
-              <text class="module-editor__label">时长</text>
-              <slider
-                class="module-editor__slider"
-                min="1" max="60" step="1"
-                value="{{step.duration}}"
-                data-si="{{si}}" data-field="duration"
-                bindchange="onModuleStepField"
-              ></slider>
-              <text class="module-editor__val">{{step.duration}}s</text>
-              <text class="module-editor__label">淡入</text>
-              <slider
-                class="module-editor__slider"
-                min="0" max="255" step="1"
-                value="{{step.fade}}"
-                data-si="{{si}}" data-field="fade"
-                bindchange="onModuleStepField"
-              ></slider>
-              <text class="module-editor__val">{{step.fade}} (10ms)</text>
-              <text class="module-editor__label">循环</text>
-              <picker
-                class="module-editor__picker module-editor__picker--narrow"
-                range="{{loopModeLabels}}"
-                value="{{step.loopMode}}"
-                data-si="{{si}}" data-field="loopMode"
-                bindchange="onModuleStepField"
-              ></picker>
-            </view>
+    <!-- 步骤标题行：标题 + 总时长 + 添加（满 MODULE_STEP_MAX 禁用） -->
+    <view class="stage-head">
+      <text class="stage-head__title">步骤</text>
+      <text class="stage-head__total">共 {{moduleStepsTotal}}s</text>
+      <view
+        class="stage-add {{moduleSteps.length >= moduleStepCountOptions.length ? 'stage-add--disabled' : ''}} bt-pressable"
+        bindtap="onAddModuleStep"
+      >＋</view>
+    </view>
+
+    <!-- 竖向时间轴：与灯带同一套左轴（时刻 / 时长圆点 / 连线）+ 每步一张卡。
+         点左轴圆点展开时长轴；卡片里是"当前灯组在这一步"的灯效与参数。
+         步骤排序本期不开放拖拽（步序直接决定换步相位，先只做增删），
+         所以圆点只承担开轴，不挂长按拖拽手势。 -->
+    <view class="timeline">
+      <view wx:for="{{moduleSteps}}" wx:key="sid" wx:for-item="step" wx:for-index="si" class="tl-row">
+        <view class="tl-axis">
+          <text class="tl-axis__time">{{moduleStepAxis[si].startAt}}s</text>
+          <view
+            class="tl-axis__dot {{gauge && gauge.kind === 'm-duration' && gauge.si === si ? 'tl-axis__dot--on' : ''}}"
+            style="{{step.accent ? 'border-color: ' + step.accent + ';' : ''}}"
+            data-si="{{si}}"
+            data-kind="m-duration"
+            catchtap="onToggleModuleGauge"
+          ><text class="tl-axis__duration">{{step.duration}}</text></view>
+          <view wx:if="{{si < moduleSteps.length - 1}}" class="tl-axis__line"></view>
+        </view>
+
+        <view class="tl-card">
+          <view class="tl-card__head">
+            <text class="tl-card__no">{{si + 1}}</text>
+            <text class="tl-card__name-static">步骤 {{si + 1}}</text>
+            <!-- 循环模式：整条时间轴共用一种走向（每步各带一份，改这一步即改整段）。 -->
+            <picker
+              class="module-loop-picker"
+              range="{{loopModeLabels}}"
+              value="{{step.loopMode}}"
+              data-si="{{si}}"
+              data-field="loopMode"
+              bindchange="onModuleStepField"
+            >
+              <view class="module-loop-picker__value">{{loopModeLabels[step.loopMode]}}</view>
+            </picker>
+            <view
+              wx:if="{{moduleSteps.length > 1}}"
+              class="tl-card__del"
+              data-si="{{si}}"
+              catchtap="onDeleteModuleStep"
+            >✕</view>
           </view>
 
-          <!-- 模块级效果：选中后接管整块模块，单通道置灰提示 -->
-          <view class="module-editor__row">
-            <text class="module-editor__label">模块级效果</text>
-            <view class="module-effect-pills">
-              <view
-                wx:for="{{moduleEffectOptions}}"
-                wx:key="*this"
-                wx:for-item="opt"
-                class="module-effect-pill {{step.moduleEffect && step.moduleEffect.name === opt.value ? 'module-effect-pill--on' : ''}} {{step.moduleEffect ? 'module-effect-pill--dim' : ''}}"
-                data-value="{{opt.value}}"
-                data-si="{{si}}"
-                bindtap="onModuleStepModuleEffect"
-              >{{opt.label}}</view>
-            </view>
-            <view wx:if="{{step.moduleEffect}}" class="module-editor__taken-hint">已接管整块模块，单通道效果本步被忽略</view>
-          </view>
-
-          <block wx:if="{{step.moduleEffect}}">
-            <view class="module-editor__section module-editor__section--params">
-              <text class="module-editor__section-title">模块级参数</text>
-              <block wx:for="{{step.moduleEffect.fields}}" wx:key="name" wx:for-item="fld">
-                <view class="module-editor__param-row">
-                  <text class="module-editor__param-label">{{fld.label || fld.name}}</text>
-                  <slider
-                    class="module-editor__slider"
-                    min="{{fld.min}}" max="{{fld.max}}" step="1"
-                    value="{{fld.value}}"
-                    data-si="{{si}}" data-name="{{fld.name}}"
-                    bindchange="onModuleModuleEffectParam"
-                  ></slider>
-                  <text class="module-editor__param-val">{{fld.value}}</text>
-                </view>
-              </block>
-            </view>
-          </block>
-
-          <!-- 各通道效果：模块级效果选中时置灰提示“被模块级效果接管” -->
-          <view class="module-editor__section module-editor__section--channels">
-            <text class="module-editor__section-title">通道效果</text>
-            <block wx:for="{{step.channels}}" wx:key="*" wx:for-item="ch" wx:for-index="ci">
-              <view class="module-editor__channel {{step.moduleEffect ? 'module-editor__channel--taken' : ''}}">
-                <view class="module-editor__channel-head">
-                  <text class="module-editor__channel-no">通道 {{ci + 1}}</text>
-                  <view class="channel-effect-pills">
-                    <view
-                      wx:for="{{channelEffectOptions}}"
-                      wx:key="*this"
-                      wx:for-item="opt"
-                      class="channel-effect-pill {{ch.effect === opt.value ? 'channel-effect-pill--on' : ''}} {{step.moduleEffect ? 'channel-effect-pill--dim' : ''}}"
-                      data-value="{{opt.value}}"
-                      data-si="{{si}}" data-ci="{{ci}}"
-                      bindtap="onModuleChannelEffect"
-                    >{{opt.label}}</view>
+          <view class="tl-card__body tl-card__body--open">
+            <view class="tl-card__body-inner">
+              <!-- 灯效方块磁贴：图标 + 名称，点开面板换灯效。熄灭态给虚线框。 -->
+              <view class="layer-row__head">
+                <view
+                  class="effect-tile bt-pressable {{step.empty ? 'effect-tile--off' : ''}} {{gauge && gauge.si === si ? 'effect-tile--on' : ''}}"
+                  style="--tile-color: {{step.accent}};"
+                  data-si="{{si}}"
+                  bindtap="onOpenModuleEffectPicker"
+                >
+                  <view class="effect-tile__icon">
+                    <view class="bt-ico bt-ico--e-{{step.effectIcon}}"></view>
                   </view>
-                  <view wx:if="{{step.moduleEffect}}" class="module-editor__taken-hint module-editor__taken-hint--inline">被模块级效果接管</view>
+                  <text class="effect-tile__name">{{step.effectName}}</text>
+                  <text class="effect-tile__caret">▾</text>
                 </view>
-                <block wx:if="{{!step.moduleEffect && ch.fields && ch.fields.length}}">
-                  <block wx:for="{{ch.fields}}" wx:key="name" wx:for-item="fld">
-                    <view class="module-editor__param-row">
-                      <text class="module-editor__param-label">{{fld.label || fld.name}}</text>
-                      <slider
-                        class="module-editor__slider"
-                        min="{{fld.min}}" max="{{fld.max}}" step="1"
-                        value="{{fld.value}}"
-                        data-si="{{si}}" data-ci="{{ci}}" data-name="{{fld.name}}"
-                        bindchange="onModuleChannelParam"
-                      ></slider>
-                      <text class="module-editor__param-val">{{fld.value}}</text>
-                    </view>
-                  </block>
-                </block>
               </view>
-            </block>
+
+              <!-- 参数圆环：数值参数一个细边环（环长 = 值占量程比例），点开在卡内
+                   展开刻度轴；读数与灯带同源但按参数名区分（*_ms 读毫秒）。
+                   淡入永远在（它属于步骤、全通道共享），灯效熄灭时圆环行只剩它一个。 -->
+              <view class="ring-row">
+                <view wx:for="{{step.ringFields}}" wx:key="name" wx:for-item="fld" class="ring-item">
+                  <view
+                    class="ring-item__ring {{gauge && gauge.si === si && gauge.name === fld.name ? 'ring-item__ring--on' : ''}}"
+                    style="background: conic-gradient(var(--bt-color-accent) {{fld.ring}}%, var(--bt-color-gray-5) 0);"
+                    data-si="{{si}}"
+                    data-name="{{fld.name}}"
+                    data-kind="m-param"
+                    bindtap="onToggleModuleGauge"
+                  >
+                    <view class="ring-item__hole">
+                      <view class="bt-ico bt-ico--p-{{fld.icon}}"></view>
+                    </view>
+                  </view>
+                  <text class="ring-item__caption">{{fld.label}} {{fld.valueText}}</text>
+                </view>
+                <view class="ring-item">
+                  <view
+                    class="ring-item__ring {{gauge && gauge.kind === 'm-fade' && gauge.si === si ? 'ring-item__ring--on' : ''}}"
+                    style="background: conic-gradient(var(--bt-color-accent) {{step.fadeRing}}%, var(--bt-color-gray-5) 0);"
+                    data-si="{{si}}"
+                    data-kind="m-fade"
+                    bindtap="onToggleModuleGauge"
+                  >
+                    <view class="ring-item__hole">
+                      <view class="bt-ico bt-ico--p-wave"></view>
+                    </view>
+                  </view>
+                  <text class="ring-item__caption">淡入 {{step.fadeText}}</text>
+                </view>
+              </view>
+
+              <!-- 枚举参数：整行一排选项卡 -->
+              <view wx:for="{{step.optionFields}}" wx:key="name" wx:for-item="fld" class="option-row">
+                <text class="option-row__label">{{fld.label}}</text>
+                <view class="option-tabs">
+                  <view
+                    wx:for="{{fld.options}}"
+                    wx:key="*this"
+                    wx:for-item="opt"
+                    wx:for-index="oi"
+                    class="option-tabs__item {{fld.optionIndex === oi ? 'option-tabs__item--on' : ''}} bt-pressable"
+                    data-si="{{si}}"
+                    data-name="{{fld.name}}"
+                    data-index="{{oi}}"
+                    bindtap="onModuleParamOption"
+                  >{{opt}}</view>
+                </view>
+              </view>
+
+              <!-- 刻度轴：三类轴共用这一个槽位（时长 / 淡入 / 通道参数）。 -->
+              <view class="gauge-slot gauge-slot--{{(gauge && gauge.si === si) || (gaugeClosing && gaugeClosing.si === si) ? 'open' : 'closed'}}">
+                <view class="gauge-slot__inner">
+                  <view wx:if="{{gauge && gauge.si === si}}" class="gauge gauge--in">
+                    <view
+                      class="gauge__track"
+                      bindtouchstart="onGaugeTouchStart"
+                      catchtouchmove="onGaugeTouchMove"
+                      bindtouchend="onGaugeTouchEnd"
+                      bindtouchcancel="onGaugeTouchEnd"
+                    >
+                      <view class="gauge__handle" style="left: {{gauge.ratio * 100}}%;"></view>
+                    </view>
+                    <text class="gauge__value">{{gauge.readout}}</text>
+                  </view>
+                  <view
+                    wx:elif="{{gaugeClosing && gaugeClosing.si === si}}"
+                    class="gauge gauge--out"
+                  >
+                    <view class="gauge__track"></view>
+                    <text class="gauge__value">{{gaugeClosing.readout}}</text>
+                  </view>
+                </view>
+              </view>
+
+              <text wx:if="{{step.empty}}" class="layer-empty-hint">本步该灯组不亮（点上方灯效选择）</text>
+            </view>
           </view>
         </view>
-      </block>
+      </view>
     </view>
   </block>
 
@@ -588,6 +646,36 @@
         <view class="bt-btn bt-btn--tint pick-panel__preset-btn" bindtap="onOpenEffectPresetSave">存为灯效预设</view>
         <view class="bt-btn bt-btn--secondary pick-panel__preset-btn" bindtap="onOpenEffectPresetApply">应用灯效预设</view>
       </view>
+    </view>
+  </view>
+
+  <!-- 模块线灯效面板：6 个通道级 LED 效果 + 熄灭，一格一个步骤的灯效。
+       与灯带的灯效面板是两个面板（数据源、选中判定、写入口都不同），只是共用
+       .pick-* 这套视觉语汇。 -->
+  <view wx:if="{{moduleEffectPickerOpen}}" class="pick-mask" catchtouchmove="noop">
+    <view class="pick-backdrop" bindtap="onCloseModuleEffectPicker"></view>
+    <view class="pick-panel">
+      <view class="pick-panel__head">
+        <text class="pick-panel__title">选择灯效</text>
+        <text class="pick-panel__close" bindtap="onCloseModuleEffectPicker">✕</text>
+      </view>
+      <view class="pick-grid">
+        <view
+          wx:for="{{moduleEffectOptions}}"
+          wx:key="label"
+          wx:for-item="opt"
+          class="pick-card bt-pressable {{moduleSteps[moduleEffectPickerStep].effect === opt.value ? 'pick-card--on' : ''}}"
+          data-si="{{moduleEffectPickerStep}}"
+          data-effect="{{opt.value}}"
+          bindtap="onPickModuleEffect"
+        >
+          <view class="pick-card__icon">
+            <view class="bt-ico bt-ico--e-{{opt.icon}}"></view>
+          </view>
+          <text class="pick-card__name">{{opt.label}}</text>
+        </view>
+      </view>
+      <view class="pick-panel__hint">作用于「{{moduleGroups[moduleActiveGroup].name}}」在当前步骤的效果</view>
     </view>
   </view>
 

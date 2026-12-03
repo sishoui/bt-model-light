@@ -1268,277 +1268,189 @@
   font-weight: 600;
 }
 
-/* ===== 引脚类型切换（灯带 / 模块线，ADR-0039） ===== */
-.pin-type-toggle {
+/* ===== 引脚类型下拉（灯带 / 模块线，ADR-0039） =====
+   舞台底部名称行下面一行：标签 + 药丸底的下拉入口。压图时走玻璃底
+   （与顶栏返回钮同一语汇），无图时走普通输入底。 */
+.pin-type-row {
   display: flex;
   align-items: center;
-  gap: 10rpx;
+  gap: 12rpx;
   margin-top: 10rpx;
-  margin-left: 40rpx;
+  margin-left: 2rpx;
 }
 
-.pin-type-toggle__label {
+.pin-type-row__label {
   color: var(--bt-color-label-secondary);
   font-size: 22rpx;
   line-height: 30rpx;
 }
 
-.pin-type-toggle__options {
-  display: flex;
-  gap: 8rpx;
+.pin-type-row__picker {
+  flex-shrink: 0;
 }
 
-.pin-type-toggle__opt {
+.pin-type-row__value {
   display: flex;
   align-items: center;
-  justify-content: center;
-  min-width: 70rpx;
-  height: 40rpx;
-  padding: 0 10rpx;
+  gap: 6rpx;
+  height: 44rpx;
+  padding: 0 16rpx;
   border-radius: var(--bt-radius-pill);
   background: var(--bt-color-bg-input);
-  color: var(--bt-color-label-secondary);
+  color: var(--bt-color-label);
   font-size: 22rpx;
   line-height: 1;
+  font-weight: 600;
   transition: background-color var(--bt-dur) var(--bt-ease-out),
     color var(--bt-dur) var(--bt-ease-out);
 }
 
-.pin-type-toggle__opt--on {
-  background: var(--bt-color-accent);
-  color: #ffffff;
+/* 有图时压图：玻璃底 + 白字，与顶栏胶囊一致，深图浅图上都读得清 */
+.pin-type-row__value--on-img {
+  background: rgba(255, 255, 255, 0.86);
+  color: #1f2937;
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
 }
 
-.pin-type-toggle__hint {
-  margin-left: 10rpx;
+.pin-type-row__caret {
+  color: var(--bt-color-label-tertiary);
+  font-size: 18rpx;
+  line-height: 1;
+}
+
+.pin-type-row__hint {
   color: var(--bt-color-danger);
   font-size: 20rpx;
   line-height: 30rpx;
 }
 
-/* ===== 模块编辑器（模块线引脚） ===== */
-.module-editor {
-  margin: 24rpx 40rpx 0;
-}
+/* ===== 模块线编辑器（ADR-0039 / #47） ===== */
 
-.module-editor__section {
-  margin-top: 20rpx;
-}
-
-.module-editor__section-title {
-  color: var(--bt-color-label-secondary);
-  font-size: 24rpx;
-  line-height: 32rpx;
-  font-weight: 600;
-  margin-bottom: 10rpx;
-}
-
-.module-editor__row {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 12rpx;
-  margin-bottom: 10rpx;
-}
-
-.module-editor__row--compact {
-  gap: 8rpx;
-}
-
-.module-editor__label {
+/* 灯组行右侧的通道数下拉：与「配置」钮同一席位，样式对齐药丸钮 */
+.module-count-picker {
   flex-shrink: 0;
+}
+
+.module-count-picker__value {
+  height: 48rpx;
+  padding: 0 20rpx;
+  border-radius: var(--bt-radius-pill);
+  background: var(--bt-color-bg-input);
   color: var(--bt-color-label-secondary);
   font-size: 22rpx;
-  line-height: 30rpx;
+  line-height: 48rpx;
 }
 
-.module-editor__slider {
-  flex: 1;
-  min-width: 180rpx;
-}
-
-.module-editor__val {
+/* 步骤卡头的循环模式下拉：卡头已挤了序号/名称/删除，这里做成纯文字入口，
+   只在下拉展开时才显现重量。 */
+.module-loop-picker {
   flex-shrink: 0;
-  min-width: 52rpx;
+}
+
+.module-loop-picker__value {
+  height: 48rpx;
+  padding: 0 14rpx;
+  border-radius: var(--bt-radius-pill);
+  background: var(--bt-color-bg-input);
+  color: var(--bt-color-label-secondary);
+  font-size: 20rpx;
+  line-height: 48rpx;
+}
+
+/* 步骤名是静态文案，不是输入框（模块步骤没有用户命名的语义）：
+   占住 input 那一列的位置与字号，卡头视觉与灯带阶段卡同高。 */
+.tl-card__name-static {
+  flex: 1;
+  min-width: 0;
+  height: 56rpx;
   color: var(--bt-color-label);
-  font-size: 22rpx;
-  line-height: 30rpx;
+  font-size: 30rpx;
+  line-height: 56rpx;
   font-weight: 600;
 }
 
-.module-editor__picker {
-  flex: 1;
-  min-width: 150rpx;
-  /* --narrow 改 width：宽度变化要渐变，不能瞬跳。 */
-  transition: width var(--bt-dur) var(--bt-ease-out);
-}
-
-.module-editor__picker--narrow {
-  width: 120rpx;
-  flex-shrink: 0;
-}
-
-.module-editor__step {
-  margin-top: 14rpx;
-  border-radius: var(--bt-radius-card);
-  background: var(--bt-color-bg-sunken);
-  box-shadow: var(--bt-shadow-card);
-  box-sizing: border-box;
-  overflow: hidden;
-}
-
-.module-editor__step-head {
-  display: flex;
-  align-items: center;
-  gap: 12rpx;
-  padding: 12rpx 16rpx;
-  border-bottom: 1rpx solid var(--bt-color-border);
-}
-
-.module-editor__step-no {
-  flex-shrink: 0;
-  width: 32rpx;
-  height: 32rpx;
-  border-radius: 50%;
-  background: var(--bt-color-bg-input);
-  color: var(--bt-color-label-secondary);
-  font-size: 20rpx;
-  line-height: 1;
-  font-weight: 600;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-
-/* 模块级效果选项卡：无 / 流水 / 航行灯 */
-.module-effect-pills {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8rpx;
-}
-
-.module-effect-pill {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  min-width: 70rpx;
-  height: 36rpx;
-  padding: 0 10rpx;
-  border-radius: var(--bt-radius-pill);
-  background: var(--bt-color-bg-input);
-  color: var(--bt-color-label-secondary);
-  font-size: 20rpx;
-  line-height: 1;
-  transition: background-color var(--bt-dur) var(--bt-ease-out),
-    color var(--bt-dur) var(--bt-ease-out),
-    opacity var(--bt-dur) var(--bt-ease-out);
-}
-
-.module-effect-pill--on {
-  background: var(--bt-color-accent);
-  color: #ffffff;
-}
-
-.module-effect-pill--dim {
-  opacity: 0.5;
-}
-
-/* 模块级效果已接管：全行提示 */
-.module-editor__taken-hint {
-  color: var(--bt-color-warning);
-  font-size: 18rpx;
-  line-height: 24rpx;
-  margin-top: 4rpx;
-}
-
-/* 内联提示（通道级）：被模块级效果接管 */
-.module-editor__taken-hint--inline {
-  margin-left: 10rpx;
-  font-size: 16rpx;
-  line-height: 22rpx;
-}
-
-/* 模块级参数 / 通道参数行 */
-.module-editor__param-row {
-  display: flex;
-  align-items: center;
-  gap: 10rpx;
-  margin: 6rpx 0;
-}
-
-.module-editor__param-label {
-  flex-shrink: 0;
-  width: 120rpx;
-  color: var(--bt-color-label-secondary);
-  font-size: 22rpx;
-  line-height: 30rpx;
-}
-
-.module-editor__param-val {
-  flex-shrink: 0;
-  min-width: 44rpx;
-  color: var(--bt-color-accent);
-  font-size: 22rpx;
-  line-height: 30rpx;
-  font-weight: 600;
-}
-
-/* 通道卡：模块级效果接管时置灰 */
-.module-editor__channel {
-  padding: 8rpx 12rpx;
-  border-bottom: 1rpx solid var(--bt-color-border);
-  /* --taken 会改 opacity：基类带过渡，否则接管瞬间整卡"啪"地变灰。 */
-  transition: opacity var(--bt-dur) var(--bt-ease-out);
-}
-
-.module-editor__channel--taken {
-  opacity: 0.55;
-}
-
-.module-editor__channel-head {
-  display: flex;
-  align-items: center;
-  gap: 10rpx;
-}
-
-.module-editor__channel-no {
-  flex-shrink: 0;
-  width: 28rpx;
+/* 熄灭态的灯效方块：虚线描边 + 弱化文字，一眼看出"这一步不亮" */
+.effect-tile--off {
+  border: 2rpx dashed var(--bt-color-accent-soft-2);
+  background: transparent;
   color: var(--bt-color-label-tertiary);
-  font-size: 18rpx;
-  line-height: 1;
-  font-weight: 600;
 }
 
-.channel-effect-pills {
-  flex: 1;
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6rpx;
+/* 模块灯效面板底部的一行上下文说明（作用在哪个灯组的哪一步） */
+.pick-panel__hint {
+  margin-top: 16rpx;
+  color: var(--bt-color-label-tertiary);
+  font-size: 22rpx;
+  line-height: 30rpx;
+  text-align: center;
 }
 
-.channel-effect-pill {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  min-width: 64rpx;
-  height: 32rpx;
-  padding: 0 8rpx;
-  border-radius: var(--bt-radius-pill);
-  background: var(--bt-color-bg-input);
-  color: var(--bt-color-label-secondary);
-  font-size: 18rpx;
-  line-height: 1;
-  transition: background-color var(--bt-dur) var(--bt-ease-out),
-    color var(--bt-dur) var(--bt-ease-out),
-    opacity var(--bt-dur) var(--bt-ease-out);
-}
-
-.channel-effect-pill--on {
-  background: var(--bt-color-accent);
-  color: #ffffff;
-}
-
-.channel-effect-pill--dim {
+/* ===== 模块线灯效图标（纯 CSS，在 --ico-size 方框内作图） =====
+   只画模块侧独有的三个（渐变 / 频闪 / 烛光）；常亮、闪烁、呼吸直接复用灯带
+   那三枚图标（视觉含义相同），熄灭用一个空心圈。 */
+.bt-ico--e-off::before {
+  content: '';
+  position: absolute;
+  top: calc(var(--ico-size, 56rpx) * 0.28);
+  left: calc(var(--ico-size, 56rpx) * 0.28);
+  width: calc(var(--ico-size, 56rpx) * 0.44);
+  height: calc(var(--ico-size, 56rpx) * 0.44);
+  border-radius: 50%;
+  border: calc(var(--ico-size, 56rpx) * 0.08) solid currentColor;
+  box-sizing: border-box;
   opacity: 0.5;
 }
+
+/* 渐变：由浅到深的横向色块（亮度平滑过渡） */
+.bt-ico--e-fade::before {
+  content: '';
+  position: absolute;
+  top: calc(var(--ico-size, 56rpx) * 0.34);
+  left: calc(var(--ico-size, 56rpx) * 0.18);
+  width: calc(var(--ico-size, 56rpx) * 0.64);
+  height: calc(var(--ico-size, 56rpx) * 0.32);
+  border-radius: calc(var(--ico-size, 56rpx) * 0.08);
+  background: linear-gradient(to right, currentColor, transparent);
+}
+
+/* 频闪：三条等距的细竖线（周期内多次闪） */
+.bt-ico--e-strobe::before {
+  content: '';
+  position: absolute;
+  top: calc(var(--ico-size, 56rpx) * 0.24);
+  left: calc(var(--ico-size, 56rpx) * 0.24);
+  width: calc(var(--ico-size, 56rpx) * 0.1);
+  height: calc(var(--ico-size, 56rpx) * 0.52);
+  border-radius: calc(var(--ico-size, 56rpx) * 0.05);
+  background: currentColor;
+  box-shadow: calc(var(--ico-size, 56rpx) * 0.18) 0 0 currentColor,
+    calc(var(--ico-size, 56rpx) * 0.36) 0 0 currentColor;
+}
+
+/* 烛光：火苗（下圆上尖） */
+.bt-ico--e-candle::before {
+  content: '';
+  position: absolute;
+  top: calc(var(--ico-size, 56rpx) * 0.22);
+  left: calc(var(--ico-size, 56rpx) * 0.36);
+  width: calc(var(--ico-size, 56rpx) * 0.28);
+  height: calc(var(--ico-size, 56rpx) * 0.36);
+  border-radius: 50% 50% 50% 50% / 60% 60% 40% 40%;
+  background: currentColor;
+}
+
+.bt-ico--e-candle::after {
+  content: '';
+  position: absolute;
+  top: calc(var(--ico-size, 56rpx) * 0.6);
+  left: calc(var(--ico-size, 56rpx) * 0.4);
+  width: calc(var(--ico-size, 56rpx) * 0.2);
+  height: calc(var(--ico-size, 56rpx) * 0.1);
+  border-radius: calc(var(--ico-size, 56rpx) * 0.05);
+  background: currentColor;
+  opacity: 0.4;
+}
+
+/* 模块参数图标里没有懒加载的（太阳 / 时钟 / 波浪 / 灯开灯灭 / 点 / 衰减 / 速度）
+   都在 styles/timeline.wxss 里，模块线直接复用同一套 bt-ico--p-* 类。 */
