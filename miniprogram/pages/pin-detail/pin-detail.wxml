@@ -71,8 +71,10 @@
         />
       </view>
       <text class="pin-stage__pin-no">引脚 {{pin + 1}}</text>
-      <!-- 引脚类型（灯带 / 模块线，ADR-0039）：下拉选择，切换立即落盘 + 下发。
-           两种类型各有一套编辑器，切换只换渲染分支，灯组配置与模块配置互不清空。 -->
+      <!-- 引脚类型（灯带 / LED 模块 / 舵机模块，ADR-0039 + ADR-0040）：下拉选择，
+           切换立即落盘 + 下发。三种类型各有一套编辑器，切换只换渲染分支，
+           灯组配置与两种模块配置互不清空。后两种线上同值（type = MODULE），
+           靠本地 moduleKind 区分——舵机只有本地配置，不下发（ADR-0040 §1）。 -->
       <view class="pin-type-row">
         <text class="pin-type-row__label">类型</text>
         <picker
@@ -424,13 +426,14 @@
 
   </block>
 
-  <!-- 模块线编辑器（ADR-0039 / #47）。与灯带同形不同构：
+  <!-- LED 模块编辑器（ADR-0039 / #47）。与灯带同形不同构：
        「灯组」= 一路 PWM 通道（多通道对应多灯组），时间轴只有一条、全通道共享
        （时长/淡入/循环是帧里的步骤字段，module-frame-spec §4.1）；
        每个灯组在每个步骤里各自配一份灯效与参数——切灯组只是换"这一步显示哪一路"。
        复用灯带的视觉语汇（灯组横条卡、竖向时间轴、圆环 + 刻度轴、灯效磁贴面板），
-       但整套 VM 与写入口都是模块自己的（m-duration / m-fade / m-param 三类轴）。 -->
-  <block wx:if="{{pinType === PIN_TYPE.MODULE && moduleConfig}}">
+       但整套 VM 与写入口都是模块自己的（m-duration / m-fade / m-param 三类轴）。
+       moduleKind 区分同一条模块线上挂的是 LED 模块还是舵机模块（ADR-0040）。 -->
+  <block wx:if="{{pinType === PIN_TYPE.MODULE && moduleKind !== MODULE_KIND.SERVO && moduleConfig}}">
     <!-- 灯组（通道）标题行：数量 = 通道数，右侧下拉直接改通道数。
          上限 4 就是硬件 PWM 路数，不另设"通道"概念。 -->
     <view class="group-head">
@@ -609,6 +612,132 @@
               </view>
 
               <text wx:if="{{step.empty}}" class="layer-empty-hint">本步该灯组不亮（点上方灯效选择）</text>
+            </view>
+          </view>
+        </view>
+      </view>
+    </view>
+  </block>
+
+  <!-- 舵机模块编辑器（ADR-0040）。与 LED 模块同骨架（一条共享时间轴 + 每步一张卡），
+       但每步只有一个量：目标角度；没有灯组/效果/淡入维度（一路舵机 = 一个通道）。
+       duration 就是"转到目标角度用多久"（ADR-0040 §2）——复用既有时间轴字段，
+       不新增 move 字段：fade 只有 255×10ms = 2.55s 上限，慢速摆臂会被截断。
+       这套配置**只存本机**、不下发：协议里 module_type = 0x02 只是预留值，
+       没有 payload 布局，硬发会被主机半结构校验与模块固件双双拒收（ADR-0040 §1）。 -->
+  <block wx:if="{{pinType === PIN_TYPE.MODULE && moduleKind === MODULE_KIND.SERVO && servoConfig}}">
+    <!-- 能力边界常驻提示：配置有效但设备不会有任何动作，必须一眼看到。 -->
+    <view class="servo-hint">
+      <text class="servo-hint__title">舵机固件尚未支持</text>
+      <text class="servo-hint__body">配置只保存在本机，不会下发到设备，设备也不会有动作。等固件支持后再接协议下发。</text>
+    </view>
+
+    <!-- 角度量程：量程是模块（硬件）属性，不属于某一步，改小后已有角度一起钳。 -->
+    <view class="group-head">
+      <text class="group-head__title">舵机</text>
+      <text class="group-head__count">1 路</text>
+      <picker
+        class="module-count-picker"
+        range="{{servoAngleMaxOptions}}"
+        value="{{servoConfig.angleMax === 270 ? 1 : 0}}"
+        bindchange="onServoAngleMaxChange"
+      >
+        <view class="module-count-picker__value">量程 {{servoConfig.angleMax}}° ▾</view>
+      </picker>
+    </view>
+
+    <!-- 步骤标题行：标题 + 总时长 + 添加（满 SERVO_STEP_MAX 禁用） -->
+    <view class="stage-head">
+      <text class="stage-head__title">步骤</text>
+      <text class="stage-head__total">共 {{servoStepsTotal}}s</text>
+      <view
+        class="stage-add {{servoSteps.length >= servoStepMax ? 'stage-add--disabled' : ''}} bt-pressable"
+        bindtap="onAddServoStep"
+      >＋</view>
+    </view>
+
+    <!-- 竖向时间轴：左轴与灯带/LED 模块同一套（时刻 / 圆点 / 连线）。
+         点左轴圆点展开时长轴；卡片里的圆环展开角度轴。 -->
+    <view class="timeline">
+      <view wx:for="{{servoSteps}}" wx:key="sid" wx:for-item="step" wx:for-index="si" class="tl-row">
+        <view class="tl-axis">
+          <text class="tl-axis__time">{{servoStepAxis[si].startAt}}s</text>
+          <view
+            class="tl-axis__dot {{gauge && gauge.kind === 's-duration' && gauge.si === si ? 'tl-axis__dot--on' : ''}}"
+            data-si="{{si}}"
+            data-kind="s-duration"
+            catchtap="onToggleServoGauge"
+          ><text class="tl-axis__duration">{{step.duration}}</text></view>
+          <view wx:if="{{si < servoSteps.length - 1}}" class="tl-axis__line"></view>
+        </view>
+
+        <view class="tl-card">
+          <view class="tl-card__head">
+            <text class="tl-card__no">{{si + 1}}</text>
+            <text class="tl-card__name-static">步骤 {{si + 1}}</text>
+            <!-- 循环模式：整条时间轴共用一种走向（每步各带一份，改这一步即改整段）。 -->
+            <picker
+              class="module-loop-picker"
+              range="{{loopModeLabels}}"
+              value="{{step.loopMode}}"
+              data-si="{{si}}"
+              data-field="loopMode"
+              bindchange="onServoStepField"
+            >
+              <view class="module-loop-picker__value">{{loopModeLabels[step.loopMode]}}</view>
+            </picker>
+            <view
+              wx:if="{{servoSteps.length > 1}}"
+              class="tl-card__del"
+              data-si="{{si}}"
+              catchtap="onDeleteServoStep"
+            >✕</view>
+          </view>
+
+          <view class="tl-card__body tl-card__body--open">
+            <view class="tl-card__body-inner">
+              <!-- 角度环：环长 = 角度占量程比例，点开在卡内展开角度轴。 -->
+              <view class="ring-row">
+                <view class="ring-item">
+                  <view
+                    class="ring-item__ring {{gauge && gauge.si === si && gauge.kind === 's-angle' ? 'ring-item__ring--on' : ''}}"
+                    style="background: conic-gradient(var(--bt-color-accent) {{step.angleRing}}%, var(--bt-color-gray-5) 0);"
+                    data-si="{{si}}"
+                    data-kind="s-angle"
+                    bindtap="onToggleServoGauge"
+                  >
+                    <view class="ring-item__hole">
+                      <view class="bt-ico bt-ico--p-dot"></view>
+                    </view>
+                  </view>
+                  <text class="ring-item__caption">角度 {{step.angleText}}</text>
+                </view>
+              </view>
+
+              <!-- 刻度轴：角度 / 时长共用这一个槽位（与 LED 模块同结构，kind 前缀 s-）。 -->
+              <view class="gauge-slot gauge-slot--{{(gauge && gauge.si === si) || (gaugeClosing && gaugeClosing.si === si) ? 'open' : 'closed'}}">
+                <view class="gauge-slot__inner">
+                  <view wx:if="{{gauge && gauge.si === si}}" class="gauge gauge--in">
+                    <view
+                      class="gauge__track"
+                      bindtouchstart="onGaugeTouchStart"
+                      catchtouchmove="onGaugeTouchMove"
+                      bindtouchend="onGaugeTouchEnd"
+                      bindtouchcancel="onGaugeTouchEnd"
+                    >
+                      <view class="gauge__handle" style="left: {{gauge.ratio * 100}}%;"></view>
+                    </view>
+                    <text class="gauge__value">{{gauge.readout}}</text>
+                  </view>
+                  <view
+                    wx:elif="{{gaugeClosing && gaugeClosing.si === si}}"
+                    class="gauge gauge--out"
+                  >
+                    <view class="gauge__track"></view>
+                    <text class="gauge__value">{{gaugeClosing.readout}}</text>
+                  </view>
+                </view>
+              </view>
             </view>
           </view>
         </view>

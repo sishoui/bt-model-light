@@ -37,6 +37,15 @@ const {
 const moduleStore = require('../../utils/moduleStore')
 const moduleConfigClient = require('../../utils/moduleConfigClient')
 const { isModuleUnsupported } = require('../../utils/moduleConfigClient')
+const {
+  MODULE_KIND,
+  SERVO_ANGLE_MIN,
+  SERVO_ANGLE_MAX_OPTIONS,
+  SERVO_STEP_MAX,
+  normalizeServoConfig,
+  validateServoConfig,
+  normalizeModuleSlot,
+} = require('../../utils/servoModule')
 const presetStore = require('../../utils/presetStore')
 const { getRecentColors, pushRecentColor, rgbToHex, hexToRgb, hsvToRgb, rgbToHsv } = require('../../utils/recentColors')
 const { EFF, EFFECT_PARAMS, LIMITS, LED_EFF, LED_EFFECT_PARAMS } = require('../../utils/protocol_gen')
@@ -324,6 +333,37 @@ function moduleAxisVM(mc) {
   return { axis, total: Math.round(acc * 10) / 10 }
 }
 
+// ---- 舵机模块 VM（ADR-0040） -------------------------------------------------
+// 与 LED 模块共用"一条共享时间轴 + 每步一个数值"的骨架，但每步里只有一个量：
+// 目标角度。没有灯组维度（一路舵机 = 一个通道）、没有淡入、没有效果 ID。
+// 所以这里只给每步算一个角度环的渲染字段，不复用 buildModuleFields。
+
+// 一步的舵机 VM：角度钳到 [0, angleMax]，环长按量程比例。
+function servoStepVM(cfg, si) {
+  const step = (cfg.steps || [])[si] || { duration: 3, loopMode: 1, channels: [] }
+  const angleMax = cfg.angleMax
+  const ch = (step.channels || [])[0] || { angle: 0 }
+  const angle = clampInt(ch.angle, SERVO_ANGLE_MIN, angleMax)
+  const duration = clampInt(step.duration, LIMITS.stepDurationMin, LIMITS.stepDurationMax)
+  const loopMode = clampInt(step.loopMode === undefined ? 1 : step.loopMode, 0, 2)
+  return {
+    sid: `sstep-${si}`,
+    duration,
+    loopMode,
+    angle,
+    angleText: `${angle}°`,
+    angleRing: percentOfRatio(gaugeRatioOf(angle, SERVO_ANGLE_MIN, angleMax)),
+    // 时间轴节点色沿用灯带的中性强调色：舵机没有"效果主题色"可言。
+    accent: 'var(--bt-color-accent)',
+  }
+}
+
+// 舵机轴读数：角度读"°"，时长与模块同口径（秒）。
+function servoGaugeReadout(gauge, value) {
+  if (gauge.kind === 's-duration') return `${value}s`
+  return `${value}°`
+}
+
 // 默认模块配置：1 通道（1 个灯组）、1 步 3 秒、无淡入、循环、该通道熄灭。
 function defaultModuleConfig() {
   return {
@@ -370,6 +410,22 @@ function normalizeModuleConfig(src) {
 // 引脚条目归一为 PIN_TYPE：缺省/非 MODULE 皆视为灯带。
 function pinTypeOfPinEntry(pinEntry) {
   return pinEntry && pinEntry.type === PIN_TYPE.MODULE ? PIN_TYPE.MODULE : PIN_TYPE.STRIP
+}
+
+// 下拉三态 → (pinType, moduleKind)。线上 pin.type 只有两值（ADR-0039）：
+// "LED 模块"与"舵机模块"都发 MODULE，区别只在本地 slot.moduleKind（ADR-0040）。
+// 这是唯一把三态压回两值的地方，别处一律读 pinType + moduleKind。
+const PIN_TYPE_OPTIONS = [
+  { pinType: PIN_TYPE.STRIP, moduleKind: null, label: '灯带' },
+  { pinType: PIN_TYPE.MODULE, moduleKind: MODULE_KIND.LED, label: 'LED 模块' },
+  { pinType: PIN_TYPE.MODULE, moduleKind: MODULE_KIND.SERVO, label: '舵机模块' },
+]
+
+// (pinType, moduleKind) → 下拉下标。LED 是模块线的缺省种类（老数据无
+// moduleKind），所以非 servo 一律落回下标 1。
+function pinTypeIndex(pinType, moduleKind) {
+  if (pinType !== PIN_TYPE.MODULE) return 0
+  return moduleKind === MODULE_KIND.SERVO ? 2 : 1
 }
 
 // 新灯组的名字：灯组 N，N 取"下一个没被占用的序号"。
@@ -523,14 +579,28 @@ Page({
     // 引脚类型（ADR-0039）：STRIP 灯带 / MODULE 模块线。决定主体渲染哪个编辑器。
     pinType: PIN_TYPE.STRIP,
     PIN_TYPE,
+    // 模块线的种类（ADR-0040）：'led' | 'servo'。只存在于本机 Storage，
+    // 不上 wire——两种都发 pin.type = MODULE。
+    moduleKind: MODULE_KIND.LED,
+    MODULE_KIND,
     // 类型下拉的选项与当前下标（picker 要的是下标，不是值）。
-    // 显示名按 GLOSSARY 的「LED 模块」写；代码/协议里仍叫 MODULE。
-    pinTypeLabels: ['灯带', 'LED 模块'],
+    // 三态：灯带 / LED 模块 / 舵机模块；后两者线上同值，靠 moduleKind 区分。
+    pinTypeLabels: PIN_TYPE_OPTIONS.map((o) => o.label),
     pinTypeIndex: 0,
     // 该设备是否不支持外设模块（旧固件 / MODULE_UNSUPPORTED）。为 true 时禁用类型选项。
     moduleUnsupported: false,
-    // 当前引脚的模块配置（Storage 真相源 bt_module_config_<deviceId>）。type===MODULE 时编辑。
+    // 当前引脚的 LED 模块配置（Storage 真相源 bt_module_config_<deviceId>）。
     moduleConfig: null,
+    // 当前引脚的舵机配置（同槽的 servo 分包）。type===MODULE 且 kind===servo 时编辑。
+    servoConfig: null,
+    // 舵机步骤轴与总时长（与 moduleSteps/moduleStepsTotal 同形，供模板共用左轴）。
+    servoSteps: [],
+    servoStepAxis: [],
+    servoStepsTotal: 0,
+    servoAngleMaxOptions: SERVO_ANGLE_MAX_OPTIONS,
+    servoStepMax: SERVO_STEP_MAX,
+    // 舵机配置的同步状态：永远是 'local'——不下发（ADR-0040 §1）。
+    servoStoreState: 'idle',
     // 模块配置写入的同步状态（复用 syncing/synced/failed/local 四态，驱动顶部状态条）。
     moduleSyncState: 'idle',
     // 灯组（默认 1 个，最多 groupsPerPinMax）：引脚页平铺横条卡，增删在配置弹窗里。
@@ -717,10 +787,15 @@ Page({
 
     // 引脚类型（ADR-0039）：老配置无 type 字段 → 灯带。
     const pinType = pinEntry ? pinTypeOfPinEntry(pinEntry) : PIN_TYPE.STRIP
-    // 模块线引脚：加载已保存的模块配置；切回灯带时配置保留（不清）。
+    // 模块线引脚：加载该引脚槽（= 当前种类 + 两种配置）。切回灯带时槽保留（不清）。
     let moduleConfig = null
+    let servoConfig = null
+    let moduleKind = MODULE_KIND.LED
     if (pinType === PIN_TYPE.MODULE && this._deviceId) {
-      moduleConfig = normalizeModuleConfig(moduleStore.getModuleConfig(this._deviceId, pin))
+      const slot = normalizeModuleSlot(moduleStore.getModuleConfig(this._deviceId, pin))
+      moduleKind = slot.moduleKind
+      moduleConfig = normalizeModuleConfig(slot.led)
+      servoConfig = normalizeServoConfig(slot.servo)
     }
 
     this.setData({
@@ -728,8 +803,10 @@ Page({
       pin,
       ledCount,
       pinType,
-      pinTypeIndex: pinType === PIN_TYPE.MODULE ? 1 : 0,
+      moduleKind,
+      pinTypeIndex: pinTypeIndex(pinType, moduleKind),
       moduleConfig,
+      servoConfig,
       img: (pinEntry && pinEntry.img) || '',
       pinName: (pinEntry && pinEntry.name) || `引脚 ${pin + 1}`,
       // 灯带开关：只有显式 power === false 才算关（老配置无该字段 → 开，ADR-0028）；
@@ -747,6 +824,7 @@ Page({
     this.setData({ ledCells: this._buildLedCells(groups[0], ledCount, this._computeOccupied(0), null) })
     this._refreshStepAxis()
     this._refreshModuleVM(0)
+    this._refreshServoVM()
   },
 
   // ---- 阶段排序（长按时长圆点拖拽） ------------------------------------------
@@ -1108,6 +1186,55 @@ Page({
     return moduleParamReadout(gauge.name, value)
   },
 
+  // 舵机刻度轴入口：只有两种量——每步的角度（s-angle）与时长（s-duration）。
+  // 与模块轴共用同一个 gauge 槽位与同一套拖动手势，只是 kind 前缀是 s-。
+  onToggleServoGauge(e) {
+    const ds = e.currentTarget.dataset
+    const si = Number(ds.si)
+    const kind = ds.kind === 's-duration' ? 's-duration' : 's-angle'
+    const cur = this.data.gauge
+    if (cur && cur.si === si && cur.kind === kind) {
+      this._closeGauge()
+      return
+    }
+    const step = this.data.servoSteps[si]
+    if (!step) return
+    const cfg = this.data.servoConfig
+    let gauge = null
+    if (kind === 's-duration') {
+      gauge = {
+        si,
+        li: -1,
+        kind,
+        name: 'duration',
+        label: '时长',
+        min: LIMITS.stepDurationMin,
+        max: LIMITS.stepDurationMax,
+        steps: LIMITS.stepDurationMax - LIMITS.stepDurationMin + 1,
+        value: step.duration,
+        readout: `${step.duration}s`,
+        ratio: gaugeRatioOf(step.duration, LIMITS.stepDurationMin, LIMITS.stepDurationMax),
+      }
+    } else {
+      gauge = {
+        si,
+        li: -1,
+        kind,
+        name: 'angle',
+        label: '角度',
+        min: SERVO_ANGLE_MIN,
+        max: cfg.angleMax,
+        steps: cfg.angleMax - SERVO_ANGLE_MIN + 1,
+        value: step.angle,
+        readout: `${step.angle}°`,
+        ratio: gaugeRatioOf(step.angle, SERVO_ANGLE_MIN, cfg.angleMax),
+      }
+    }
+    this._openGauge(gauge)
+    if (wx.vibrateShort) wx.vibrateShort({ type: 'light' })
+  },
+
+
   // 刻度轴拖动：像素位置 → 量程比例 → 量化后的值，实时写回 VM 并同步圆环。
   // 拖动中 silent（不下发）；松手由 onGaugeTouchEnd 落盘。
   _applyGaugeX(touchX) {
@@ -1117,11 +1244,18 @@ Page({
     const value = gaugeValueAt(ratio, gauge.min, gauge.max, gauge.steps)
     if (value === gauge.value) return
     const nextRatio = gaugeRatioOf(value, gauge.min, gauge.max)
+    const isServo = String(gauge.kind).indexOf('s-') === 0
     const isModule = String(gauge.kind).indexOf('m-') === 0
     this.setData({
       'gauge.value': value,
       'gauge.ratio': nextRatio,
-      'gauge.readout': isModule ? this._moduleGaugeReadout(gauge, value) : gauge.kind === 'duration' ? `${value}s` : `${percentOfRatio(nextRatio)}%`,
+      'gauge.readout': isServo
+        ? servoGaugeReadout(gauge, value)
+        : isModule
+          ? this._moduleGaugeReadout(gauge, value)
+          : gauge.kind === 'duration'
+            ? `${value}s`
+            : `${percentOfRatio(nextRatio)}%`,
     })
     this._writeGauge(value, { silent: true })
   },
@@ -1132,6 +1266,11 @@ Page({
     const gauge = this.data.gauge
     if (!gauge) return
     const si = gauge.si
+    // 舵机轴：只有角度与时长两种，写回 servoConfig（只落本机，不下发）。
+    if (String(gauge.kind).indexOf('s-') === 0) {
+      this._writeServoGauge(gauge, value, opts)
+      return
+    }
     // 模块线的三种轴（时长 / 淡入 / 通道参数）写回 moduleConfig。
     if (String(gauge.kind).indexOf('m-') === 0) {
       if (gauge.kind === 'm-duration') {
@@ -1354,24 +1493,30 @@ Page({
 
   // ---- 引脚类型切换（灯带 / 模块线，ADR-0039） ----
 
-  // 类型下拉（picker）：值即下标 0=灯带 / 1=模块线。
+  // 类型下拉（picker）：值即下标 0=灯带 / 1=LED 模块 / 2=舵机模块。
+  // 后两者线上同值（pin.type = MODULE），差别只在本地 moduleKind（ADR-0040）。
   onPinTypeChange(e) {
     const index = Number(e.detail.value)
+    const option = PIN_TYPE_OPTIONS[index] || PIN_TYPE_OPTIONS[0]
     this.onPinTypeToggle({
-      currentTarget: { dataset: { value: index === 1 ? PIN_TYPE.MODULE : PIN_TYPE.STRIP } },
+      currentTarget: { dataset: { value: option.pinType, kind: option.moduleKind } },
     })
   },
 
-  // 切换引脚类型：立即落盘 pin.type → autoSync 下发整机配置（模块线 group_count=0
-  // 已由 configCodec 处理）；灯组配置保留，切回灯带时原编辑器恢复且数据不丢。
+  // 切换引脚类型 / 模块种类：立即落盘 pin.type → autoSync 下发整机配置（模块线
+  // group_count=0 已由 configCodec 处理）；灯组配置与两种模块配置都保留，切回来
+  // 原编辑器恢复且数据不丢（ADR-0040 §3）。
   onPinTypeToggle(e) {
     if (!this._deviceId) return
-    const nextType = Number(e.currentTarget.dataset.value)
+    const ds = e.currentTarget.dataset
+    const nextType = Number(ds.value)
     if (nextType !== PIN_TYPE.STRIP && nextType !== PIN_TYPE.MODULE) return
     if (nextType === PIN_TYPE.MODULE && this.data.moduleUnsupported) {
       wx.showToast({ title: '该设备不支持外设模块', icon: 'none' })
       return
     }
+    const nextKind =
+      nextType === PIN_TYPE.MODULE ? (ds.kind === MODULE_KIND.SERVO ? MODULE_KIND.SERVO : MODULE_KIND.LED) : null
     const pin = this.data.pin
     const base = getDeviceConfig(this._deviceId)
     const allPins = (base && Array.isArray(base.pins) ? base.pins : [])
@@ -1386,16 +1531,84 @@ Page({
     if (verr) return
     saveDeviceConfig(this._deviceId, config)
     autoSync.schedule(this._deviceId, config)
-    this.setData({ pinType: nextType, pinTypeIndex: nextType === PIN_TYPE.MODULE ? 1 : 0 })
+    this.setData({
+      pinType: nextType,
+      moduleKind: nextKind || MODULE_KIND.LED,
+      pinTypeIndex: pinTypeIndex(nextType, nextKind),
+    })
     // 两种编辑器共用 gauge 这一个槽位：换类型时先收起，否则切过去会看到
-    // 指向另一套数据的轴。灯效面板同理（它的目标是灯带的图层）。
+    // 指向另一套数据的轴。灯效面板同理（它的目标是灯带/模块的图层与效果）。
     this._resetGauge()
     this.setData({ moduleEffectPickerOpen: false, effectPickerOpen: false, effectPickerTarget: null })
     if (nextType === PIN_TYPE.MODULE) {
-      const mc = normalizeModuleConfig(moduleStore.getModuleConfig(this._deviceId, pin))
-      this.setData({ moduleConfig: mc })
+      const slot = normalizeModuleSlot(moduleStore.getModuleConfig(this._deviceId, pin))
+      this.setData({
+        moduleConfig: normalizeModuleConfig(slot.led),
+        servoConfig: normalizeServoConfig(slot.servo),
+      })
       this._refreshModuleVM(0)
+      this._refreshServoVM()
+      // 舵机不下发，同步状态恒为"仅本机"（ADR-0040 §1）。
+      this.setData({ servoStoreState: 'local' })
     }
+  },
+
+  // 模块种类切换（LED ⇄ 舵机）：同一根模块线换种类。两种配置都留在槽里，
+  // 只改 moduleKind 并落盘槽（写本机 Storage，不触网）。
+  // 从 LED 切到舵机时确认一次：舵机配置不下发、设备不会有反应，必须先讲清。
+  onModuleKindChange(e) {
+    if (!this._deviceId) return
+    const kind = e.currentTarget.dataset.kind === MODULE_KIND.SERVO ? MODULE_KIND.SERVO : MODULE_KIND.LED
+    if (kind === this.data.moduleKind) return
+    const apply = () => {
+      this._resetGauge()
+      this.setData({ moduleEffectPickerOpen: false })
+      this._saveModuleSlot(kind)
+      this.setData({
+        moduleKind: kind,
+        pinTypeIndex: pinTypeIndex(this.data.pinType, kind),
+        servoStoreState: kind === MODULE_KIND.SERVO ? 'local' : 'idle',
+      })
+      this._refreshServoVM()
+    }
+    if (kind === MODULE_KIND.SERVO) {
+      wx.showModal({
+        title: '切换到舵机模块',
+        content: '舵机固件尚未支持：配置只保存在本机，不会下发到设备、设备也不会有动作。确定切换？',
+        success: (res) => {
+          if (res.confirm) apply()
+        },
+      })
+      return
+    }
+    apply()
+  },
+
+  // 把当前引脚的槽写回 moduleStore：moduleKind + 两种配置原样打包。
+  // LED 配置在每次下发成功时也会单独写回（_writeModuleConfig），这里负责
+  // 种类标记与舵机分包——两者都不走 BLE。
+  // opts.led：下发路径传"刚编码成功的那份"，避免连点时把页面上更新的值覆盖掉。
+  _saveModuleSlot(kind, opts) {
+    if (!this._deviceId) return
+    const o = opts || {}
+    const slot = {
+      moduleKind: kind === undefined ? this.data.moduleKind : kind,
+      led: o.led !== undefined ? o.led : this.data.moduleConfig || null,
+      servo: this.data.servoConfig || null,
+    }
+    moduleStore.saveModuleConfig(this._deviceId, this.data.pin, slot)
+  },
+
+  // 舵机页 VM 重算：步骤列表（角度环）+ 共享时间轴左轴 + 总时长。
+  _refreshServoVM() {
+    const cfg = this.data.servoConfig
+    if (!cfg) {
+      this.setData({ servoSteps: [], servoStepAxis: [], servoStepsTotal: 0 })
+      return
+    }
+    const steps = (cfg.steps || []).map((_, si) => servoStepVM(cfg, si))
+    const axis = moduleAxisVM(cfg)
+    this.setData({ servoSteps: steps, servoStepAxis: axis.axis, servoStepsTotal: axis.total })
   },
 
   // 模块页 VM 重算：灯组（= 通道）列表、每步的当前通道效果、共享时间轴左轴。
@@ -1599,6 +1812,117 @@ Page({
     this._writeModuleConfig(this.data.pin, next)
   },
 
+  // ---- 舵机模块编辑（ADR-0040） ------------------------------------------------
+  //
+  // 与 LED 模块同骨架、不同出口：所有改动只写本机 Storage（moduleStore 的
+  // servo 分包），**从不调用 encodeModuleConfig / writeModuleConfig**。
+  // 这是 ADR-0040 §1 的实现落点——协议里 module_type = 0x02 只有预留值，
+  // 没有 payload 布局，硬发会被主机半结构校验与模块 mc_step.c 双双拒收。
+
+  // 落盘舵机配置：校验通过的完整配置写进槽；失败的中间态只留在页面上。
+  // opts.silent：刻度轴拖动中（只更界面，不写 Storage）；松手再存一次。
+  _commitServoConfig(next, opts) {
+    const cfg = Object.assign({}, next, { stepCount: next.steps.length })
+    this.setData({ servoConfig: cfg })
+    this._refreshServoVM()
+    if (opts && opts.silent) return
+    if (validateServoConfig(cfg)) return
+    this._saveModuleSlot(MODULE_KIND.SERVO)
+    this.setData({ servoStoreState: 'local' })
+  },
+
+  // 步数伸缩：裁剪多余步骤 / 按默认值补齐（角度取量程中点，上电不猛甩）。
+  _resizeServoSteps(v) {
+    const cfg = this.data.servoConfig
+    if (!cfg) return
+    const steps = (cfg.steps || []).slice(0, v)
+    while (steps.length < v) {
+      steps.push({
+        duration: 3,
+        loopMode: 1,
+        channels: [{ angle: Math.round(cfg.angleMax / 2) }],
+      })
+    }
+    this._commitServoConfig(Object.assign({}, cfg, { steps }))
+  },
+
+  onServoStepCountChange(e) {
+    this._resizeServoSteps(clampInt(e.detail.value, 1, SERVO_STEP_MAX))
+  },
+
+  onAddServoStep() {
+    const cfg = this.data.servoConfig
+    if (!cfg) return
+    if (cfg.steps.length >= SERVO_STEP_MAX) {
+      wx.showToast({ title: `每模块最多 ${SERVO_STEP_MAX} 个步骤`, icon: 'none' })
+      return
+    }
+    this._resizeServoSteps(cfg.steps.length + 1)
+  },
+
+  onDeleteServoStep(e) {
+    const cfg = this.data.servoConfig
+    if (!cfg) return
+    if (cfg.steps.length <= 1) {
+      wx.showToast({ title: '至少保留一个步骤', icon: 'none' })
+      return
+    }
+    const si = Number(e.currentTarget.dataset.si)
+    this._resetGauge()
+    this._commitServoConfig(Object.assign({}, cfg, { steps: cfg.steps.filter((_, i) => i !== si) }))
+  },
+
+  // 每步的共享字段：时长（= 转动用时）/ 循环模式。
+  onServoStepField(e) {
+    const cfg = this.data.servoConfig
+    if (!cfg) return
+    const si = Number(e.currentTarget.dataset.si)
+    const field = e.currentTarget.dataset.field
+    let value = Number(e.detail.value)
+    if (field === 'duration') value = clampInt(value, LIMITS.stepDurationMin, LIMITS.stepDurationMax)
+    else if (field === 'loopMode') value = clampInt(value, 0, 2)
+    else return
+    const steps = cfg.steps.map((s, i) => (i === si ? Object.assign({}, s, { [field]: value }) : s))
+    this._commitServoConfig(Object.assign({}, cfg, { steps }))
+  },
+
+  // 量程切换（180° / 270°）：量程是模块属性，改小后已有角度一起钳到新上限。
+  onServoAngleMaxChange(e) {
+    const cfg = this.data.servoConfig
+    if (!cfg) return
+    const raw = e && e.detail ? e.detail.value : e
+    const angleMax = clampInt(raw, 1, SERVO_ANGLE_MAX_OPTIONS[SERVO_ANGLE_MAX_OPTIONS.length - 1])
+    if (angleMax === cfg.angleMax) return
+    this._resetGauge()
+    const steps = cfg.steps.map((s) => ({
+      duration: s.duration,
+      loopMode: s.loopMode,
+      channels: (s.channels || []).map((c) => ({ angle: clampInt(c.angle, SERVO_ANGLE_MIN, angleMax) })),
+    }))
+    this._commitServoConfig(Object.assign({}, cfg, { angleMax, steps }))
+  },
+
+  // 刻度轴写回：只认两种舵机轴（角度 / 时长）。角度写进该步的通道 0。
+  _writeServoGauge(gauge, value, opts) {
+    const cfg = this.data.servoConfig
+    if (!cfg) return
+    if (gauge.kind === 's-duration') {
+      const steps = cfg.steps.map((s, i) =>
+        i === gauge.si ? Object.assign({}, s, { duration: clamp(value, LIMITS.stepDurationMin, LIMITS.stepDurationMax) }) : s
+      )
+      this._commitServoConfig(Object.assign({}, cfg, { steps }), opts)
+      return
+    }
+    const angle = clampInt(value, SERVO_ANGLE_MIN, cfg.angleMax)
+    const steps = cfg.steps.map((s, i) => {
+      if (i !== gauge.si) return s
+      const channels = (s.channels || []).slice()
+      channels[0] = { angle }
+      return Object.assign({}, s, { channels })
+    })
+    this._commitServoConfig(Object.assign({}, cfg, { steps }), opts)
+  },
+
   // 写入某引脚的模块 CONFIG：编码 → moduleConfigClient.writeModuleConfig → 落盘 moduleStore。
   // MODULE_UNSUPPORTED 时禁用类型选项并给可读提示；未连接时置 local。
   _writeModuleConfig(pin, configObj) {
@@ -1615,7 +1939,9 @@ Page({
     }
     this.setData({ moduleSyncState: 'syncing' })
     moduleConfigClient.writeModuleConfig(pin, bytes).then(() => {
-      moduleStore.saveModuleConfig(this._deviceId, pin, configObj)
+      // 落盘整槽（moduleKind + led + servo）：下发只动 LED 分包，舵机分包与
+      // 种类标记必须原样带上，否则一次 LED 编辑就会把舵机配置冲掉（ADR-0040 §3）。
+      this._saveModuleSlot(undefined, { led: configObj })
       this.setData({ moduleSyncState: 'synced' })
     }).catch((err) => {
       if (isModuleUnsupported(err)) {
