@@ -510,9 +510,10 @@ describe('pin-detail 模块线编辑器（#47）', () => {
   })
 
   test('模块编辑器与灯带编辑器是两套分支，不复用同一块模板', () => {
-    // 灯带那套挂在 STRIP 上，模块那套挂在 MODULE 上，各自独立。
+    // 灯带那套挂在 STRIP 上；模块那套再按 moduleKind 分 LED / 舵机（ADR-0040）。
     expect(wxml).toContain("pinType === PIN_TYPE.STRIP && groups.length")
-    expect(wxml).toContain('pinType === PIN_TYPE.MODULE && moduleConfig')
+    expect(wxml).toContain('pinType === PIN_TYPE.MODULE && moduleKind !== MODULE_KIND.SERVO && moduleConfig')
+    expect(wxml).toContain('pinType === PIN_TYPE.MODULE && moduleKind === MODULE_KIND.SERVO && servoConfig')
     // 模块编辑器不再出现"模块级效果"入口（本期下线），也没有旧的全局滑块式布局。
     expect(wxml).not.toContain('onModuleStepModuleEffect')
     expect(wxml).not.toContain('module-effect-pill')

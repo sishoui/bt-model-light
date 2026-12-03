@@ -1327,6 +1327,32 @@
 
 /* ===== 模块线编辑器（ADR-0039 / #47） ===== */
 
+/* 舵机能力边界常驻提示（ADR-0040）：配置有效但设备不会动，必须一眼看到，
+   所以用警示色底而不是普通说明色——它描述的是"当前功能到此为止"。 */
+.servo-hint {
+  display: flex;
+  flex-direction: column;
+  gap: 6rpx;
+  margin-top: 10rpx;
+  padding: 20rpx 24rpx;
+  border-radius: var(--bt-radius-card);
+  background: var(--bt-color-warning-soft);
+  border: 1rpx solid var(--bt-color-warning);
+}
+
+.servo-hint__title {
+  color: var(--bt-color-warning);
+  font-size: 24rpx;
+  line-height: 32rpx;
+  font-weight: 600;
+}
+
+.servo-hint__body {
+  color: var(--bt-color-label-secondary);
+  font-size: 21rpx;
+  line-height: 30rpx;
+}
+
 /* 灯组行右侧的通道数下拉：与「配置」钮同一席位，样式对齐药丸钮 */
 .module-count-picker {
   flex-shrink: 0;

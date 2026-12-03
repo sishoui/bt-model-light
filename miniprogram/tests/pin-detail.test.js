@@ -1863,9 +1863,19 @@ describe('pin-detail 模块配置（#47）', () => {
     const pin = page.data.pin
     expect(moduleConfigClient.writeModuleConfig).toHaveBeenCalled()
     expect(moduleConfigClient.writeModuleConfig.mock.calls.some((c) => c[0] === pin)).toBe(true)
-    // 落盘在 writeModuleConfig resolve 后（异步），等微任务
+    // 落盘在 writeModuleConfig resolve 后（异步），等微任务。
+    // 落的是"整槽"（ADR-0040）：moduleKind + led + servo 一起写，
+    // 这样一次 LED 编辑不会冲掉同引脚的舵机配置。
     await new Promise((r) => setImmediate(r))
-    expect(moduleStore.saveModuleConfig).toHaveBeenCalledWith(dev.id, pin, expect.objectContaining({ channelCount: 1 }))
+    expect(moduleStore.saveModuleConfig).toHaveBeenCalledWith(
+      dev.id,
+      pin,
+      expect.objectContaining({
+        moduleKind: 'led',
+        led: expect.objectContaining({ channelCount: 1 }),
+        servo: expect.objectContaining({ channelCount: 1 }),
+      })
+    )
   })
 
   test('旧固件 MODULE_UNSUPPORTED：写模块配置失败后禁用类型选项 + 可读提示', async () => {
@@ -1878,6 +1888,205 @@ describe('pin-detail 模块配置（#47）', () => {
     page.onModuleStepField({ currentTarget: { dataset: { si: 0, field: 'duration' } }, detail: { value: 8 } })
     await new Promise((r) => setImmediate(r))
     expect(page.data.moduleUnsupported).toBe(true)
+    expect(wx.showToast).toHaveBeenCalledWith({ title: '该设备不支持外设模块', icon: 'none' })
+  })
+})
+
+// ---- 舵机模块（ADR-0040） ----
+//
+// 这套配置的核心约束只有一条：**不下发**。协议里 module_type = 0x02 只是
+// 预留值（module-frame-spec §4），没有 payload 布局；主机半结构校验只认
+// 0x20–0x3F 效果 ID，模块固件 mc_step.c 也拒绝 module_type != 0x01。
+// 所以下面的测试大量断言 writeModuleConfig "没有被调用"。
+
+describe('pin-detail 舵机模块（ADR-0040）', () => {
+  let wx
+  let app
+  let dev
+
+  beforeEach(() => {
+    wx = createWxMock()
+    global.wx = wx
+    resetDeviceStore()
+    resetRecentColors()
+    setCurrentBleClient(null)
+    autoSync.reset()
+    dev = saveDevice({ name: 'BTLight_Test', deviceId: 'dev-1' })
+    app = makeApp(dev.id)
+    moduleConfigClient.writeModuleConfig.mockClear()
+    moduleStore.getModuleConfig.mockClear()
+    moduleStore.saveModuleConfig.mockClear()
+    moduleStore.getModuleConfig.mockReturnValue(null)
+  })
+
+  function load(pin) {
+    const page = loadPage(PIN, app)
+    page.onLoad({ pin: String(pin === undefined ? 0 : pin) })
+    return page
+  }
+
+  // 切到舵机模块（下拉下标 2 → 走 onPinTypeChange，与真实交互同路）。
+  function toServo(page) {
+    page.onPinTypeChange({ detail: { value: 2 } })
+    return page
+  }
+
+  test('下拉三项：灯带 / LED 模块 / 舵机模块，后两者线上同值', () => {
+    const page = load(0)
+    expect(page.data.pinTypeLabels).toEqual(['灯带', 'LED 模块', '舵机模块'])
+    expect(page.data.pinTypeIndex).toBe(0)
+
+    // 选下标 1 → LED 模块：pin.type = MODULE，kind = led
+    page.onPinTypeChange({ detail: { value: 1 } })
+    expect(page.data.pinType).toBe(1)
+    expect(page.data.moduleKind).toBe('led')
+    expect(page.data.pinTypeIndex).toBe(1)
+
+    // 选下标 2 → 舵机模块：pin.type 仍是 MODULE（线上只有两值）
+    toServo(page)
+    expect(page.data.pinType).toBe(1)
+    expect(page.data.moduleKind).toBe('servo')
+    expect(page.data.pinTypeIndex).toBe(2)
+
+    // 落盘的引脚条目 type 只有 MODULE，没有"第三种类型"
+    const entry = getDeviceConfig(dev.id).pins.find((p) => p.pin === 0)
+    expect(entry.type).toBe(1)
+  })
+
+  test('舵机编辑：角度/时长/步数只写本机 Storage，不发 BLE', () => {
+    const page = toServo(load(0))
+    expect(page.data.servoConfig).toBeTruthy()
+    expect(page.data.servoSteps).toHaveLength(1)
+    // 默认中点角（上电不猛甩）
+    expect(page.data.servoConfig.steps[0].channels[0].angle).toBe(90)
+
+    moduleConfigClient.writeModuleConfig.mockClear()
+    moduleStore.saveModuleConfig.mockClear()
+
+    page.onServoStepField({ currentTarget: { dataset: { si: 0, field: 'duration' } }, detail: { value: 12 } })
+    expect(page.data.servoSteps[0].duration).toBe(12)
+    expect(moduleConfigClient.writeModuleConfig).not.toHaveBeenCalled()
+    expect(moduleStore.saveModuleConfig).toHaveBeenCalled()
+
+    page.onAddServoStep()
+    expect(page.data.servoConfig.steps).toHaveLength(2)
+    expect(moduleConfigClient.writeModuleConfig).not.toHaveBeenCalled()
+
+    page.onDeleteServoStep({ currentTarget: { dataset: { si: 1 } } })
+    expect(page.data.servoConfig.steps).toHaveLength(1)
+
+    // 全程一次都没有下发
+    expect(moduleConfigClient.writeModuleConfig).not.toHaveBeenCalled()
+  })
+
+  test('舵机刻度轴：改角度写回该步通道 0，仍不下发', () => {
+    const page = toServo(load(0))
+    moduleConfigClient.writeModuleConfig.mockClear()
+
+    page.onToggleServoGauge({ currentTarget: { dataset: { si: 0, kind: 's-angle' } } })
+    expect(page.data.gauge.kind).toBe('s-angle')
+    expect(page.data.gauge.max).toBe(180)
+    expect(page.data.gauge.readout).toMatch(/°$/)
+
+    page._gaugeRect = { left: 0, width: 180 }
+    page._applyGaugeX(180) // 拖到最右 → 量程上限
+    expect(page.data.servoConfig.steps[0].channels[0].angle).toBe(180)
+    expect(page.data.gauge.readout).toBe('180°')
+    page.onGaugeTouchEnd()
+
+    // 时长轴同理
+    page.onToggleServoGauge({ currentTarget: { dataset: { si: 0, kind: 's-duration' } } })
+    expect(page.data.gauge.kind).toBe('s-duration')
+    page._gaugeRect = { left: 0, width: 59 }
+    page._applyGaugeX(59)
+    expect(page.data.servoConfig.steps[0].duration).toBe(60)
+
+    expect(moduleConfigClient.writeModuleConfig).not.toHaveBeenCalled()
+  })
+
+  test('量程切到 270：已有角度保留；切回 180 时角度被钳到 180', () => {
+    const page = toServo(load(0))
+    page.onServoAngleMaxChange({ detail: { value: 270 } })
+    expect(page.data.servoConfig.angleMax).toBe(270)
+
+    // 在 270 量程下把角度推到 250
+    page.onToggleServoGauge({ currentTarget: { dataset: { si: 0, kind: 's-angle' } } })
+    page._gaugeRect = { left: 0, width: 270 }
+    page._applyGaugeX(250)
+    page.onGaugeTouchEnd()
+    expect(page.data.servoConfig.steps[0].channels[0].angle).toBe(250)
+
+    // 切回 180：超出部分一起钳掉（量程是模块属性，改小必须自洽）
+    page.onServoAngleMaxChange({ detail: { value: 180 } })
+    expect(page.data.servoConfig.angleMax).toBe(180)
+    expect(page.data.servoConfig.steps[0].channels[0].angle).toBe(180)
+    expect(moduleConfigClient.writeModuleConfig).not.toHaveBeenCalled()
+  })
+
+  test('LED ⇄ 舵机切换：两份配置都保留，一次 LED 编辑不冲掉舵机配置', async () => {
+    const page = toServo(load(0))
+    // 舵机侧先改一个可辨认的值
+    page.onServoStepField({ currentTarget: { dataset: { si: 0, field: 'duration' } }, detail: { value: 15 } })
+
+    // 切回 LED（showModal 默认 confirm=true 只用于切到舵机，切回不弹）
+    page.onModuleKindChange({ currentTarget: { dataset: { kind: 'led' } } })
+    expect(page.data.moduleKind).toBe('led')
+    // 舵机配置仍在内存里
+    expect(page.data.servoConfig.steps[0].duration).toBe(15)
+
+    // 在 LED 侧做一次改动并等下发落盘
+    page.onModuleStepField({ currentTarget: { dataset: { si: 0, field: 'duration' } }, detail: { value: 8 } })
+    await new Promise((r) => setImmediate(r))
+
+    // 落盘的是整槽，舵机分包原样带出
+    const slot = moduleStore.saveModuleConfig.mock.calls.pop()[2]
+    expect(slot.moduleKind).toBe('led')
+    expect(slot.led.steps[0].duration).toBe(8)
+    expect(slot.servo.steps[0].duration).toBe(15)
+
+    // 切回舵机：刚才的 15 秒还在（切种类是换视图，不是删除）
+    page.onModuleKindChange({ currentTarget: { dataset: { kind: 'servo' } } })
+    expect(page.data.moduleKind).toBe('servo')
+    expect(page.data.servoConfig.steps[0].duration).toBe(15)
+  })
+
+  test('切到舵机前弹确认：取消则不切', () => {
+    const page = load(0)
+    page.onPinTypeToggle({ currentTarget: { dataset: { value: 1, kind: 'led' } } })
+    expect(page.data.moduleKind).toBe('led')
+
+    wx.showModal.mockImplementationOnce((opts) => opts.success && opts.success({ confirm: false, cancel: true }))
+    page.onModuleKindChange({ currentTarget: { dataset: { kind: 'servo' } } })
+    expect(page.data.moduleKind).toBe('led')
+
+    wx.showModal.mockImplementationOnce((opts) => opts.success && opts.success({ confirm: true }))
+    page.onModuleKindChange({ currentTarget: { dataset: { kind: 'servo' } } })
+    expect(page.data.moduleKind).toBe('servo')
+    expect(page.data.servoStoreState).toBe('local')
+  })
+
+  test('老数据（无 moduleKind 的 LED 配置）载入后仍按 LED 模块渲染', () => {
+    moduleStore.getModuleConfig.mockReturnValue({
+      channelCount: 1,
+      stepCount: 1,
+      channelNames: ['灯组 1'],
+      steps: [{ duration: 7, fade: 0, loopMode: 1, moduleEffect: null, channels: [{ effect: 'SOLID', params: { level: 200 } }] }],
+    })
+    const page = load(0)
+    page.onPinTypeToggle({ currentTarget: { dataset: { value: 1, kind: 'led' } } })
+    expect(page.data.moduleKind).toBe('led')
+    expect(page.data.pinTypeIndex).toBe(1)
+    // 老配置的步骤原样读到
+    expect(page.data.moduleConfig.steps[0].duration).toBe(7)
+    expect(page.data.moduleConfig.steps[0].channels[0].effect).toBe('SOLID')
+  })
+
+  test('旧固件（moduleUnsupported）下连舵机也不放行：宁可边界清晰', () => {
+    const page = load(0)
+    page.setData({ moduleUnsupported: true })
+    toServo(page)
+    // 类型没变、也没进舵机分支
+    expect(page.data.pinType).toBe(0)
     expect(wx.showToast).toHaveBeenCalledWith({ title: '该设备不支持外设模块', icon: 'none' })
   })
 })

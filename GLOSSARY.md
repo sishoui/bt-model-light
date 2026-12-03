@@ -8,10 +8,13 @@ Single-context glossary for `bt-model-light`. Terms here are the canonical vocab
 |---|---|---|
 | 设备 (Device) | One ESP32-C3-FH4 light controller with 8 pins. | "控制器","主机" |
 | 引脚 (Pin) | One of the 8 GPIOs. Each drives **one** of: an independent WS2812B strip, or a peripheral module link (ADR-0039). | "通道","端口" |
-| 引脚类型 (Pin type) | 引脚当前承担的输出：`0` = WS2812B 灯带 / `1` = 外设模块线。二选一，配置里每引脚 1 字节（`CONFIG_VERSION` 2 起）。 | "引脚模式","功能" |
+| 引脚类型 (Pin type) | 引脚当前承担的输出：`0` = WS2812B 灯带 / `1` = 外设模块线。二选一，配置里每引脚 1 字节（`CONFIG_VERSION` 2 起）。**舵机模块不是第三种引脚类型**，它是模块线之下的一个「模块种类」。 | "引脚模式","功能" |
 | 灯珠 (LED) | One WS2812B pixel, addressed by RGB (3 bytes). | "灯点","像素点" |
 | 灯带 (Strip) | The WS2812B chain attached to one pin. | "灯条" |
 | 外设模块 (Peripheral module) | 一块独立子 MCU（首款：STC8G1K08A，4 路 PWM），经单向 UART 挂在**一个引脚**上，自带通道与效果，主 MCU 只发控制帧。ADR-0039。 | "子板","扩展板","从机" |
+| 模块种类 (Module kind) | 同一条模块线上挂的是哪种用途的子模块：`led`（LED 调光，已实现）/ `servo`（舵机，**仅小程序本地**）。只存在于 Storage，不上 wire——两者线上都发 `pin.type = MODULE`。ADR-0040。 | "模块类型"（wire 上的 `module_type` 是另一回事） |
+| 舵机模块 (Servo module) | `module_type = 0x02` 在协议里是**预留值**：无 payload 布局、无固件实现。小程序的舵机配置只存本机、不下发，设备不会有动作。ADR-0040。 | "舵机驱动"（暗示已能驱动） |
+| 舵机角度 (Servo angle) | 每步一个目标角度（整数度）。量程是模块属性（默认 180°，可切 270°）；"转到目标角用多久"复用步骤的 `duration`，不新增字段。ADR-0040 §2。 | "脉宽","占空比"（电气细节属固件） |
 | 通道 (Channel) | 模块上的**一路 PWM 输出**（首款 4 路/模块）。独立可调亮度，但没有"位置/颜色"语义。与 WS2812 的灯珠是两种东西。 | "路","端口"（"通道"仅指模块通道，引脚不叫通道） |
 | 模块效果 (Module effect) | LED 模块的效果集，ID 段 `0x20–0x3F`，与 WS2812 效果**互不复用实现与参数**。单通道效果 6 个 + 模块级效果 2 个。 | "LED 灯效"（与"效果"混用时须指明作用域） |
 | 模块级效果 (Module-scope effect) | 作用于整块模块全部通道的效果（CHASE 流水 / NAV 航行灯），接管单通道配置。 | — |
